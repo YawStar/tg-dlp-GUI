@@ -182,8 +182,14 @@ jobs:
           CC: ${{ matrix.cc }}
           CGO_CFLAGS: ${{ matrix.cgo_cflags }}
           CGO_LDFLAGS: ${{ matrix.cgo_ldflags }}
-          PKG_CONFIG_LIBDIR: ${{ matrix.pkg_config_libdir }}
         run: |
+          # Only override pkg-config's search path when the matrix asks for it
+          # (32-bit). An EMPTY PKG_CONFIG_LIBDIR would hide every .pc file
+          # and break the 64-bit build ("Package gl was not found").
+          if [ -n "${{ matrix.pkg_config_libdir }}" ]; then
+            export PKG_CONFIG_LIBDIR="${{ matrix.pkg_config_libdir }}"
+          fi
+
           mkdir -p "dist/${{ matrix.artifact_name }}"
 
           go build \
@@ -322,3 +328,4 @@ jobs:
             dist/${{ matrix.artifact_name }}/tg-dlp-gui-macos-${{ matrix.goarch }}.zip
           if-no-files-found: error
           retention-days: 14
+          
