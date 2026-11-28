@@ -117,6 +117,8 @@ jobs:
             gcc \
             pkg-config \
             libgl1-mesa-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
             libx11-dev \
             libxrandr-dev \
             libxinerama-dev \
@@ -136,6 +138,8 @@ jobs:
             g++-multilib \
             pkg-config \
             libgl1-mesa-dev:i386 \
+            libwayland-dev:i386 \
+            libxkbcommon-dev:i386 \
             libx11-dev:i386 \
             libxrandr-dev:i386 \
             libxinerama-dev:i386 \
