@@ -8,7 +8,6 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/gotd/td v0.166.1
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
-	tg-dlp v0.0.0
 )
 
 require (
@@ -83,7 +82,3 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	rsc.io/qr v0.2.0 // indirect
 )
-
-// The GUI uses the tg-dlp packages (core/client, core/session, core/accounts).
-// Adjust the path to where the tg-dlp source folder is. Then run: go mod tidy
-replace tg-dlp => ../tg-dlp

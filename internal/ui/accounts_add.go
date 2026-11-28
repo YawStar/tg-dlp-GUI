@@ -16,7 +16,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	qrcode "github.com/skip2/go-qrcode"
-	tdaccounts "tg-dlp/core/accounts"
+	tdaccounts "tg-dlp_GUI/internal/tgcore/accounts"
 
 	"tg-dlp_GUI/internal/tgauth"
 	"tg-dlp_GUI/internal/tgdlp"

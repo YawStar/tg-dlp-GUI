@@ -1,8 +1,10 @@
 .git
 *.exe
 *.test
+.goreleaser.yaml
+.golangci.yml
 tools/
-backup/
+Backup/
 downloads/
 exports/
 dist/

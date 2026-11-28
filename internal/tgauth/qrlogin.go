@@ -18,9 +18,9 @@ import (
 	"github.com/gotd/td/telegram/auth"
 	"github.com/gotd/td/telegram/auth/qrlogin"
 	"github.com/gotd/td/tg"
-	tdaccounts "tg-dlp/core/accounts"
-	tdclient "tg-dlp/core/client"
-	tdsession "tg-dlp/core/session"
+	tdaccounts "tg-dlp_GUI/internal/tgcore/accounts"
+	tdclient "tg-dlp_GUI/internal/tgcore/client"
+	tdsession "tg-dlp_GUI/internal/tgcore/session"
 
 	"tg-dlp_GUI/internal/tgdlp"
 )

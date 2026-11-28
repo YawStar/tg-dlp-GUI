@@ -1,11 +1,18 @@
-
 name: Build Fyne Multi-Platform
 
 on:
+  push:
+    branches: ["main", "master"]
+    tags: ["v*"]
+
+  pull_request:
+    branches: ["main", "master"]
+
   workflow_dispatch:
 
 permissions:
   contents: read
+
 
 jobs:
   build:
@@ -98,6 +105,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
 
       # Linux AMD64 dependencies
       - name: Install Linux AMD64 dependencies

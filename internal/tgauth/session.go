@@ -7,8 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	tdaccounts "tg-dlp/core/accounts"
-	tdsession "tg-dlp/core/session"
+	tdaccounts "tg-dlp_GUI/internal/tgcore/accounts"
+	tdsession "tg-dlp_GUI/internal/tgcore/session"
 )
 
 // ============================================================
