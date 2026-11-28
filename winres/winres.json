@@ -22,20 +22,20 @@
     "#1": {
       "0409": {
         "fixed": {
-          "file_version": "1.0.1.4",
-          "product_version": "1.0.1.4"
+          "file_version": "1.0.1.5",
+          "product_version": "1.0.1.5"
         },
         "info": {
           "0409": {
             "Comments": "tg-dlp desktop GUI",
             "CompanyName": "YawStar Corporation",
             "FileDescription": "tg-dlp GUI",
-            "FileVersion": "1.0.1.4",
+            "FileVersion": "1.0.1.5",
             "InternalName": "tg-dlp_GUI",
             "LegalCopyright": "Copyright © YawStar Corporation",
-            "OriginalFilename": "tg-dlp_GUI_v1.0.1.4.exe",
+            "OriginalFilename": "tg-dlp-gui-windows-amd64.exe",
             "ProductName": "tg-dlp GUI",
-            "ProductVersion": "1.0.1.4"
+            "ProductVersion": "1.0.1.5"
           }
         }
       }
