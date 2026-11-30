@@ -3,29 +3,33 @@
 #endif
 
 #ifndef OutputBaseName
-  #define OutputBaseName "tg-dlp-gui-windows-amd64-setup"
+  #define OutputBaseName "tg-dlp-GUI_v1.0.1.5_Windows_x64_Setup"
+#endif
+
+#ifndef AppVersionStr
+  #define AppVersionStr "1.0.1.5"
 #endif
 
 [Setup]
 AppId={{8E2E4C9A-7B1F-4C6A-9D2E-3F1A5B7C8D9E}
 AppName=tg-dlp GUI
-AppVersion=1.0.1.5
+AppVersion={#AppVersionStr}
 AppPublisher=YawStar Corporation
 DefaultDirName={localappdata}\Programs\YawStar\tg-dlp-gui
-DefaultGroupName=tg-dlp GUI
-OutputDir=dist\installer
+DefaultGroupName=YawStar tg-dlp GUI
+DisableProgramGroupPage=no
 OutputBaseFilename={#OutputBaseName}
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x86 x64compatible
-DisableProgramGroupPage=yes
 
 [Files]
 Source: "{#SourceExePath}"; DestDir: "{app}"; DestName: "tg-dlp-gui.exe"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\tg-dlp GUI"; Filename: "{app}\tg-dlp-gui.exe"
+Name: "{group}\tg-dlp GUI"; Filename: "{app}\tg-dlp-gui.exe"
+Name: "{group}\Uninstall"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\tg-dlp GUI"; Filename: "{app}\tg-dlp-gui.exe"; Tasks: desktopicon
 
 [Tasks]
