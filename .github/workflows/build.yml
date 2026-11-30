@@ -252,9 +252,10 @@ jobs:
           fi
 
           OUT_DIR="dist/${{ matrix.artifact_name }}"
+          ABS_OUT_DIR="$PWD/$OUT_DIR"
           STAGE_DIR="$RUNNER_TEMP/linux_portable_${{ matrix.goarch }}"
-          rm -rf "$OUT_DIR" "$STAGE_DIR"
-          mkdir -p "$OUT_DIR" "$STAGE_DIR"
+          rm -rf "$ABS_OUT_DIR" "$STAGE_DIR"
+          mkdir -p "$ABS_OUT_DIR" "$STAGE_DIR"
 
           go build \
             -trimpath \
@@ -275,7 +276,7 @@ jobs:
           EOF
 
           # 1. Portable Zip
-          PORTABLE_ZIP="$PWD/$OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_Linux_${{ matrix.arch_label }}_Portable.zip"
+          PORTABLE_ZIP="$ABS_OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_Linux_${{ matrix.arch_label }}_Portable.zip"
           (cd "$STAGE_DIR" && zip -qr "$PORTABLE_ZIP" .)
           test -f "$PORTABLE_ZIP"
 
@@ -302,7 +303,7 @@ jobs:
           Description: tg-dlp GUI desktop application built with Fyne
           EOF
 
-          DEB_FILE="$OUT_DIR/tg-dlp-gui_${{ steps.ver.outputs.num_ver }}_${{ matrix.deb_arch }}.deb"
+          DEB_FILE="$ABS_OUT_DIR/tg-dlp-gui_${{ steps.ver.outputs.num_ver }}_${{ matrix.deb_arch }}.deb"
           dpkg-deb --build "$DEB_ROOT" "$DEB_FILE"
           test -f "$DEB_FILE"
 
@@ -327,11 +328,13 @@ jobs:
           EOF
           chmod 755 "$APPDIR/AppRun"
 
-          APPIMAGE_FILE="$OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_Linux_${{ matrix.arch_label }}.AppImage"
+          APPIMAGE_FILE="$ABS_OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_Linux_${{ matrix.arch_label }}.AppImage"
           ARCH=${{ matrix.arch_label }} /tmp/appimagetool --no-appstream \
             "$APPDIR" \
             "$APPIMAGE_FILE"
           test -f "$APPIMAGE_FILE"
+
+          ls -lh "$ABS_OUT_DIR"
 
       # Build Windows Portable Zip + Setup.exe (fails if Inno Setup fails)
       - name: Build Windows packages
@@ -346,9 +349,10 @@ jobs:
           test -f installer/setup.iss || { echo "::error::installer/setup.iss is missing"; exit 1; }
 
           OUT_DIR="dist/${{ matrix.artifact_name }}"
+          ABS_OUT_DIR="$PWD/$OUT_DIR"
           PORT_DIR="$RUNNER_TEMP/win_portable_${{ matrix.goarch }}"
-          rm -rf "$OUT_DIR" "$PORT_DIR"
-          mkdir -p "$OUT_DIR" "$PORT_DIR"
+          rm -rf "$ABS_OUT_DIR" "$PORT_DIR"
+          mkdir -p "$ABS_OUT_DIR" "$PORT_DIR"
 
           EXE_FILE="$PORT_DIR/tg-dlp-gui.exe"
           go build \
@@ -360,8 +364,8 @@ jobs:
 
           # 1. Portable Zip
           ZIP_NAME="tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_Windows_${{ matrix.win_arch_label }}_Portable.zip"
-          (cd "$PORT_DIR" && zip -qr "$PWD/$OUT_DIR/${ZIP_NAME}" tg-dlp-gui.exe)
-          test -f "$OUT_DIR/${ZIP_NAME}"
+          (cd "$PORT_DIR" && zip -qr "$ABS_OUT_DIR/${ZIP_NAME}" tg-dlp-gui.exe)
+          test -f "$ABS_OUT_DIR/${ZIP_NAME}"
 
           # 2. Setup.exe via Inno Setup
           export WINEPREFIX="$HOME/.wine"
@@ -375,7 +379,7 @@ jobs:
           SETUP_BASE="tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_Windows_${{ matrix.win_arch_label }}_Setup"
           WIN_EXE_PATH=$(winepath -w "$EXE_FILE")
           WIN_ISS_PATH=$(winepath -w "$PWD/installer/setup.iss")
-          WIN_OUT_DIR=$(winepath -w "$PWD/$OUT_DIR")
+          WIN_OUT_DIR=$(winepath -w "$ABS_OUT_DIR")
 
           xvfb-run -a wine "$ISCC_BIN" \
             "/DSourceExePath=${WIN_EXE_PATH}" \
@@ -385,8 +389,8 @@ jobs:
             "/O${WIN_OUT_DIR}" \
             "$WIN_ISS_PATH"
 
-          test -f "$OUT_DIR/${SETUP_BASE}.exe"
-          ls -lh "$OUT_DIR"
+          test -f "$ABS_OUT_DIR/${SETUP_BASE}.exe"
+          ls -lh "$ABS_OUT_DIR"
 
       # Build macOS Portable Zip + DMG
       - name: Build macOS packages
@@ -399,10 +403,11 @@ jobs:
         run: |
           set -e
           OUT_DIR="dist/${{ matrix.artifact_name }}"
-          rm -rf "$OUT_DIR"
-          mkdir -p "$OUT_DIR"
+          ABS_OUT_DIR="$PWD/$OUT_DIR"
+          rm -rf "$ABS_OUT_DIR"
+          mkdir -p "$ABS_OUT_DIR"
 
-          APP="$OUT_DIR/tg-dlp-gui.app"
+          APP="$ABS_OUT_DIR/tg-dlp-gui.app"
           mkdir -p "$APP/Contents/MacOS"
           mkdir -p "$APP/Contents/Resources"
 
@@ -458,7 +463,7 @@ jobs:
           EOF
 
           # 1. Portable Zip
-          MAC_ZIP="$OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_macOS_${{ matrix.mac_arch_label }}_Portable.zip"
+          MAC_ZIP="$ABS_OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_macOS_${{ matrix.mac_arch_label }}_Portable.zip"
           ditto -c -k --sequesterRsrc --keepParent \
             "$APP" \
             "$MAC_ZIP"
@@ -471,7 +476,7 @@ jobs:
           cp -R "$APP" "$STAGING_DIR/"
           ln -s /Applications "$STAGING_DIR/Applications"
 
-          MAC_DMG="$OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_macOS_${{ matrix.mac_arch_label }}.dmg"
+          MAC_DMG="$ABS_OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_macOS_${{ matrix.mac_arch_label }}.dmg"
           hdiutil create \
             -volname "tg-dlp GUI (${{ matrix.mac_arch_label }})" \
             -srcfolder "$STAGING_DIR" \
@@ -481,6 +486,7 @@ jobs:
           test -f "$MAC_DMG"
 
           rm -rf "$APP"
+          ls -lh "$ABS_OUT_DIR"
 
       # Upload artifacts
       - name: Upload build artifacts
