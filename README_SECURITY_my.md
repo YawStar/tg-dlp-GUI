@@ -21,10 +21,6 @@
 
 OS Vault မရနိုင်ပါက password ကို plaintext file ထဲသို့ မသိမ်းပါ။ Remember-password feature သည် အလုပ်မလုပ်နိုင်ဘဲ password ကို ပြန်ရိုက်ထည့်ရမည်။
 
-## အစားထိုးရမည့် Files
-
-ZIP ထဲရှိ path အတိုင်း Project Root ထဲသို့ copy/overwrite လုပ်ပါ။ `go.mod` နှင့် `go.sum` ကိုလည်း အစားထိုးပါ။
-
 ## Tests
 
 - Persist package tests: passed (in-memory keyring test provider)
