@@ -30,10 +30,10 @@ import (
 //
 // This is the same flow as "tg-dlp login --qr --profile <n>" in
 // tg-dlp/cmd/login.go, built on the tg-dlp packages themselves
-// (core/client, core/session, core/accounts), so the session file,
-// the password cache and the .meta file are exactly what the CLI
-// creates and reads. The prompts of the CLI are replaced by hooks
-// that the Fyne dialog implements.
+// (core/client, core/session, core/accounts), so the encrypted session and
+// account metadata use the same format as the CLI. The GUI stores remembered
+// passwords in the OS credential vault rather than the CLI's legacy .cache
+// file. The CLI prompts are replaced by hooks implemented by the Fyne dialog.
 // ============================================================
 
 // How long the session password is remembered. 0 = until the session file is
@@ -44,7 +44,7 @@ type LoginStage int
 
 const (
 	StageScan   LoginStage = iota // waiting for the phone to scan the QR code
-	StageSaving                // scanned, finishing the login
+	StageSaving                   // scanned, finishing the login
 )
 
 // LoginHooks connects the login to the GUI. Every hook is called from the
@@ -146,18 +146,18 @@ func RunQRLogin(ctx context.Context, p LoginParams, h LoginHooks) error {
 
 	success := false
 	defer func() {
-		// The parked password must never stay on disk, whatever happened.
+		// Remove any legacy pending-password file, whatever happened.
 		tdsession.ClearPendingPassword(sessionPath)
 		if !success {
 			cleanupFailedAccount(sessionPath)
 		}
 	}()
 
-	// GetClientWithHandler uses a parked password for a NEW session without
-	// asking anything on the terminal (this is what "tg-dlp config-pw" does).
-	if err := tdsession.SavePendingPassword(sessionPath, p.Password); err != nil {
-		return fmt.Errorf("cannot prepare the session: %w", err)
-	}
+	// Pass the GUI-collected password directly in memory. Do not park it in a
+	// Base64 .newpass file (or require a keyring just to start QR login).
+	tdsession.ClearPendingPassword(sessionPath)
+	tdclient.PresetNewPasswordForGUI(p.Password)
+	defer tdclient.ClearPresetNewPassword()
 
 	dispatcher := tg.NewUpdateDispatcher()
 	cli, err := tdclient.GetClientWithHandler(appID, appHash, sessionPath, p.NoProxy, p.Proxy, dispatcher)
@@ -190,9 +190,13 @@ func RunQRLogin(ctx context.Context, p LoginParams, h LoginHooks) error {
 	case p.CacheSeconds == CacheNever:
 		tdsession.ClearPasswordCache(sessionPath)
 	case p.CacheSeconds == 0:
-		tdsession.SavePasswordToCache(sessionPath, p.Password, 100*365*24*time.Hour)
+		if err := tdsession.SavePasswordToCache(sessionPath, p.Password, 100*365*24*time.Hour); err != nil {
+			status("Account saved, but the OS credential vault is unavailable; the session password will not be remembered.")
+		}
 	default:
-		tdsession.SavePasswordToCache(sessionPath, p.Password, time.Duration(p.CacheSeconds)*time.Second)
+		if err := tdsession.SavePasswordToCache(sessionPath, p.Password, time.Duration(p.CacheSeconds)*time.Second); err != nil {
+			status("Account saved, but the OS credential vault is unavailable; the session password will not be remembered.")
+		}
 	}
 
 	// The new account becomes the current one ("tg-dlp switch <name>").

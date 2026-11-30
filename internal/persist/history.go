@@ -87,7 +87,31 @@ func (h *HistoryStore) SetOnChange(cb func()) {
 	h.mu.Unlock()
 }
 
+func sanitizeHistoryEntry(e HistoryEntry) HistoryEntry {
+	e.Target = RedactSensitiveText(e.Target)
+	e.CmdLine = RedactSensitiveText(e.CmdLine)
+	if e.Form != nil {
+		form := *e.Form
+		if form.Checks != nil {
+			checks := make(map[string]bool, len(form.Checks))
+			for key, value := range form.Checks {
+				checks[key] = value
+			}
+			form.Checks = checks
+		}
+		form.Primary = RedactSensitiveText(form.Primary)
+		form.Secondary = RedactSensitiveText(form.Secondary)
+		form.Tertiary = RedactSensitiveText(form.Tertiary)
+		form.Quaternary = RedactSensitiveText(form.Quaternary)
+		form.Template = RedactSensitiveText(form.Template)
+		form.Extra = RedactSensitiveText(form.Extra)
+		e.Form = &form
+	}
+	return e
+}
+
 func (h *HistoryStore) Add(e HistoryEntry) {
+	e = sanitizeHistoryEntry(e)
 	var remove []string
 	h.mu.Lock()
 	h.entries = append(h.entries, e)
@@ -106,6 +130,7 @@ func (h *HistoryStore) Add(e HistoryEntry) {
 }
 
 func (h *HistoryStore) Update(e HistoryEntry) {
+	e = sanitizeHistoryEntry(e)
 	h.mu.Lock()
 	for i := range h.entries {
 		if h.entries[i].ID == e.ID {
@@ -171,6 +196,10 @@ func OpenHistory() *HistoryStore {
 	if b, err := os.ReadFile(h.path); err == nil {
 		_ = json.Unmarshal(b, &h.entries)
 	}
+	// Sanitize older history entries that may predate credential redaction.
+	for i := range h.entries {
+		h.entries[i] = sanitizeHistoryEntry(h.entries[i])
+	}
 	// anything still "running" at startup belongs to a previous run that died
 	dirty := false
 	for i := range h.entries {
@@ -179,7 +208,7 @@ func OpenHistory() *HistoryStore {
 			dirty = true
 		}
 	}
-	if dirty {
+	if dirty || len(h.entries) > 0 {
 		h.persistLocked()
 	}
 	return h

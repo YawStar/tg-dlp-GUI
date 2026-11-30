@@ -340,6 +340,9 @@ func Run() {
 	sizeLabel := widget.NewLabel("Size: -")
 	fileLabel := widget.NewLabel("File: -")
 	statusLabel := widget.NewLabel("Ready")
+	if cfg.ProxyAuthUnavailable {
+		statusLabel.SetText("Saved proxy credentials are unavailable in the OS credential vault. Re-enter the proxy credentials.")
+	}
 
 	logBox := widget.NewMultiLineEntry()
 	logBox.SetPlaceHolder("tg-dlp output logs will appear here...")
@@ -2053,7 +2056,10 @@ func Run() {
 			if outStr != "" {
 				appendLogAndStats(outStr)
 			}
-			if !loggedIn {
+			if cfg.ProxyAuthUnavailable {
+				statusLabel.SetText("Saved proxy credentials are unavailable in the OS credential vault. Re-enter the proxy credentials.")
+				setActionState(getActionLabel(commandSelect.Selected, false), loggedIn)
+			} else if !loggedIn {
 				statusLabel.SetText("No Telegram account. Settings > Manage Accounts > Add Account")
 				setActionState(getActionLabel(commandSelect.Selected, false), false)
 				openSettingsAndAccountsDialog()

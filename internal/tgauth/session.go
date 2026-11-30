@@ -33,14 +33,15 @@ func accountProfileKey(profile string) string {
 // applySessionCache sets how long the session password is remembered
 // (same meaning as in qrlogin.go: 0 = until the session file is deleted,
 // CacheNever = ask every time, > 0 = seconds).
-func applySessionCache(sessionPath, password string, seconds int) {
+func applySessionCache(sessionPath, password string, seconds int) error {
 	switch {
 	case seconds == CacheNever:
 		tdsession.ClearPasswordCache(sessionPath)
+		return nil
 	case seconds == 0:
-		tdsession.SavePasswordToCache(sessionPath, password, 100*365*24*time.Hour) // 100 years
+		return tdsession.SavePasswordToCache(sessionPath, password, 100*365*24*time.Hour) // 100 years
 	default:
-		tdsession.SavePasswordToCache(sessionPath, password, time.Duration(seconds)*time.Second)
+		return tdsession.SavePasswordToCache(sessionPath, password, time.Duration(seconds)*time.Second)
 	}
 }
 
@@ -88,6 +89,8 @@ func ChangeSessionPassword(configDir, profile, current, newPass string, cacheSec
 	// 4. the cached copy holds the OLD password
 	tdsession.ClearPasswordCache(sessionPath)
 	tdsession.ClearPendingPassword(sessionPath)
-	applySessionCache(sessionPath, newPass, cacheSeconds)
+	if err := applySessionCache(sessionPath, newPass, cacheSeconds); err != nil {
+		return fmt.Errorf("The session password was changed successfully, but it could not be remembered because the OS credential vault is unavailable: %w", err)
+	}
 	return nil
 }

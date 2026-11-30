@@ -22,6 +22,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	tdsession "tg-dlp_GUI/internal/tgcore/session"
 )
 
 var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
@@ -201,9 +203,9 @@ func SetActive(configDir, profile string) error {
 }
 
 // Rename gives an account a new profile name ("" or "default" = the default
-// slot). The session file, the saved display name and the password cache are
-// moved together, and the active account follows the rename. If anything
-// fails, the files that were already moved are put back.
+// slot). The session file, saved display name, legacy cache file and OS-vault
+// password entry follow the rename. If a file move fails, already moved files
+// are put back; a locked OS vault does not block the rename.
 func Rename(configDir, from, to string) error {
 	if to == "default" {
 		to = ""
@@ -242,6 +244,10 @@ func Rename(configDir, from, to string) error {
 		}
 		moved = append(moved, suffix)
 	}
+
+	// The remembered session password now lives in the OS credential vault,
+	// not in the .cache file. Move that entry together with the session.
+	tdsession.MovePasswordCache(src, dst)
 
 	if from != "" {
 		_ = os.Remove(filepath.Dir(src)) // only succeeds when the folder is empty

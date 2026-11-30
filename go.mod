@@ -3,6 +3,7 @@ module tg-dlp_GUI
 go 1.27.2
 
 require (
+	github.com/zalando/go-keyring v0.2.8
 	fyne.io/fyne/v2 v2.8.2
 	github.com/EgeBalci/conpty-go v0.0.0-20221202214232-be2a46483c6a
 	github.com/creack/pty v1.1.24

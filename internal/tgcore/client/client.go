@@ -21,8 +21,8 @@ import (
 
 	"tg-dlp_GUI/internal/tgcore/accounts"
 	"tg-dlp_GUI/internal/tgcore/middlewares"
-	"tg-dlp_GUI/internal/tgcore/session"
 	"tg-dlp_GUI/internal/tgcore/runtime"
+	"tg-dlp_GUI/internal/tgcore/session"
 )
 
 const (
@@ -206,11 +206,29 @@ func askCacheDuration() time.Duration {
 // presetPassword is a new session password that was already asked for (see
 // PresetNewPassword). GetClient uses it instead of asking again.
 var presetPassword string
+var presetPasswordSkipCachePrompt bool
 
 // PresetNewPassword hands GetClient a new session password so that it does
 // not prompt for one. "login" uses it to ask for the password first, then the
 // profile name, and only then (inside GetClient) how long to remember it.
-func PresetNewPassword(pw string) { presetPassword = pw }
+func PresetNewPassword(pw string) {
+	presetPassword = pw
+	presetPasswordSkipCachePrompt = false
+}
+
+// PresetNewPasswordForGUI passes a password already collected by the GUI.
+// The GUI applies its own cache duration after the QR login succeeds, so this
+// path must not prompt on stdin or write a temporary password file.
+func PresetNewPasswordForGUI(pw string) {
+	presetPassword = pw
+	presetPasswordSkipCachePrompt = true
+}
+
+// ClearPresetNewPassword removes any password left over after a failed login.
+func ClearPresetNewPassword() {
+	presetPassword = ""
+	presetPasswordSkipCachePrompt = false
+}
 
 // PromptNewSessionPassword asks for a NEW session password (with confirmation)
 // until a valid one is entered.
@@ -256,27 +274,35 @@ func GetClientWithHandler(appID int, appHash, sessionPath string, noProxy bool, 
 			// no new/confirm prompts, no cache question.
 			password = pw
 			fmt.Println("\n🔐 Using the session password you set with config-session-password.")
-			session.SavePasswordToCache(sessionPath, password, 30*time.Minute)
-			fmt.Println("✅ Password will be remembered for 30m0s. (Change: tg-dlp config-cache <0-5>)")
+			if err := session.SavePasswordToCache(sessionPath, password, 30*time.Minute); err != nil {
+				fmt.Println("⚠️  Password was not remembered because the OS credential vault is unavailable.")
+			} else {
+				fmt.Println("✅ Password will be remembered for 30m0s. (Change: tg-dlp config-cache <0-5>)")
+			}
 		} else {
+			skipCachePrompt := false
 			if presetPassword != "" {
-				// Already chosen by "login" (password -> profile name -> here).
+				// Already chosen by "login" or supplied by the GUI.
 				password = presetPassword
-				presetPassword = ""
+				skipCachePrompt = presetPasswordSkipCachePrompt
+				ClearPresetNewPassword()
 			} else {
 				password = PromptNewSessionPassword()
 			}
 
-			if duration := askCacheDuration(); duration > 0 {
-				session.SavePasswordToCache(sessionPath, password, duration)
-				if duration == unexpired {
-					fmt.Println("✅ Password will be remembered until the session file is deleted.")
+			if !skipCachePrompt {
+				if duration := askCacheDuration(); duration > 0 {
+					if err := session.SavePasswordToCache(sessionPath, password, duration); err != nil {
+						fmt.Println("⚠️  Password was not remembered because the OS credential vault is unavailable.")
+					} else if duration == unexpired {
+						fmt.Println("✅ Password will be remembered until the session file is deleted.")
+					} else {
+						fmt.Printf("✅ Password will be remembered for %v.\n", duration)
+					}
 				} else {
-					fmt.Printf("✅ Password will be remembered for %v.\n", duration)
+					session.ClearPasswordCache(sessionPath)
+					fmt.Println("✅ Password will not be cached.")
 				}
-			} else {
-				session.ClearPasswordCache(sessionPath)
-				fmt.Println("✅ Password will not be cached.")
 			}
 		}
 	} else {
@@ -303,8 +329,9 @@ func GetClientWithHandler(appID int, appHash, sessionPath string, noProxy bool, 
 			password = p
 
 			if duration := askCacheDuration(); duration > 0 {
-				session.SavePasswordToCache(sessionPath, password, duration)
-				if duration == unexpired {
+				if err := session.SavePasswordToCache(sessionPath, password, duration); err != nil {
+					fmt.Println("⚠️  Password was not remembered because the OS credential vault is unavailable.")
+				} else if duration == unexpired {
 					fmt.Println("✅ Password will be remembered until the session file is deleted.")
 				} else {
 					fmt.Printf("✅ Password will be remembered for %v.\n", duration)

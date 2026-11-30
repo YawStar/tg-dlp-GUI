@@ -37,7 +37,7 @@ func (t *TaskLogger) Line(s string) {
 		_ = t.w.Flush()
 		return
 	}
-	line := time.Now().Format("15:04:05") + "  " + s + "\n"
+	line := time.Now().Format("15:04:05") + "  " + RedactSensitiveText(s) + "\n"
 	n, _ := t.w.WriteString(line)
 	t.n += int64(n)
 	if time.Since(t.lastFlush) > time.Second {
@@ -134,7 +134,7 @@ func RedactArgs(args []string) []string {
 		case maskNext:
 			out[i] = "***"
 			maskNext = false
-		case a == "--password" || a == "--pass":
+		case isSensitiveFlag(a):
 			out[i] = a
 			maskNext = true
 		case strings.Contains(a, "://"):
@@ -147,9 +147,30 @@ func RedactArgs(args []string) []string {
 }
 
 var urlPasswordRe = regexp.MustCompile(`(://[^/:@\s]+:)[^@/\s]+@`)
+var sensitiveValueRe = regexp.MustCompile(`(?i)(--(?:password|pass|token|access-token|api-hash|api_hash|secret|auth-token)(?:=|\s+))("[^"]*"|'[^']*'|[^\s]+)`)
+var querySecretRe = regexp.MustCompile(`(?i)([?&](?:password|token|access_token|api_hash|secret|key)=)[^&#\s]+`)
+var configPasswordRe = regexp.MustCompile(`(?i)(\bconfig-(?:pw|session-password)\s+)([^\s]+)`)
+
+func isSensitiveFlag(s string) bool {
+	switch strings.ToLower(s) {
+	case "--password", "--pass", "--token", "--access-token", "--api-hash", "--api_hash", "--secret", "--auth-token":
+		return true
+	}
+	return false
+}
 
 func RedactURLPassword(s string) string {
 	return urlPasswordRe.ReplaceAllString(s, "${1}***@")
+}
+
+// RedactSensitiveText removes common credential forms from strings that are
+// persisted in config, history, or task logs. It does not modify live arguments.
+func RedactSensitiveText(s string) string {
+	s = RedactURLPassword(s)
+	s = sensitiveValueRe.ReplaceAllString(s, "${1}***")
+	s = querySecretRe.ReplaceAllString(s, "${1}***")
+	s = configPasswordRe.ReplaceAllString(s, "${1}***")
+	return s
 }
 
 // CmdShortName: "Download (dl)" -> "dl"
