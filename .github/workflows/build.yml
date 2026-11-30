@@ -158,8 +158,9 @@ jobs:
           curl -fL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
           chmod +x /tmp/appimagetool
 
-      # Windows MinGW + Wine + Inno Setup dependencies
+      # Windows MinGW + Wine + Inno Setup dependencies (continues even if Inno download fails)
       - name: Install Windows cross-compilers and Inno Setup
+        id: inno
         if: matrix.goos == 'windows'
         run: |
           sudo dpkg --add-architecture i386
@@ -173,8 +174,23 @@ jobs:
             xvfb \
             curl
 
-          curl -fL "https://jrsoftware.org/download.php/is.exe" -o /tmp/innosetup.exe
-          WINEDEBUG=-all xvfb-run -a wine /tmp/innosetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+          HAS_INNO=0
+          if curl -fSL --retry 2 --retry-delay 2 \
+               "https://files.jrsoftware.org/is/6/innosetup-6.3.3.exe" \
+               -o /tmp/innosetup.exe || \
+             curl -fSL --retry 2 --retry-delay 2 \
+               "https://jrsoftware.org/download.php/is.exe" \
+               -o /tmp/innosetup.exe; then
+            if WINEDEBUG=-all xvfb-run -a wine /tmp/innosetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-; then
+              HAS_INNO=1
+            else
+              echo "::warning::Inno Setup wine installer failed; skipping installer build."
+            fi
+          else
+            echo "::warning::Inno Setup download returned an error (such as 404); skipping installer build."
+          fi
+
+          echo "has_inno=${HAS_INNO}" >> "$GITHUB_OUTPUT"
 
       # Windows resources: icon + version info (Details tab) + manifest
       - name: Install go-winres
@@ -283,8 +299,8 @@ jobs:
             "$APPDIR" \
             "$OUT_DIR/tg-dlp-gui-linux-${{ matrix.appimage_arch }}.AppImage"
 
-      # Build Windows binary + Inno Setup installer
-      - name: Build Windows binary and installer
+      # Build Windows binary (always runs)
+      - name: Build Windows binary
         if: matrix.goos == 'windows'
         env:
           CGO_ENABLED: "1"
@@ -301,13 +317,25 @@ jobs:
             -o "$OUT_DIR/${{ matrix.bin_name }}" \
             ./cmd/tg-dlp-gui
 
+          test -f "$OUT_DIR/${{ matrix.bin_name }}"
+
+      # Build Inno Setup installer only when Inno Setup is available
+      - name: Build Windows installer
+        if: matrix.goos == 'windows' && steps.inno.outputs.has_inno == '1'
+        run: |
+          OUT_DIR="dist/${{ matrix.artifact_name }}"
           ISCC_BIN="/root/.wine/drive_c/Program Files (x86)/Inno Setup 6/ISCC.exe"
           if [ ! -f "$ISCC_BIN" ]; then
             ISCC_BIN="/root/.wine/drive_c/Program Files/Inno Setup 6/ISCC.exe"
           fi
 
+          if [ ! -f "$ISCC_BIN" ]; then
+            echo "::warning::ISCC.exe not found; skipping installer build."
+            exit 0
+          fi
+
           WIN_EXE_PATH=$(winepath -w "$PWD/$OUT_DIR/${{ matrix.bin_name }}")
-          WIN_ISS_PATH=$(winepath -w "$PWD/installer/setup.iss")
+          WIN_ISS_PATH=$(winepath -w "$PWD/installer/tg-dlp-gui.iss")
           WIN_OUT_DIR=$(winepath -w "$PWD/$OUT_DIR")
 
           WINEDEBUG=-all xvfb-run -a wine "$ISCC_BIN" \
@@ -384,7 +412,7 @@ jobs:
 
           ditto -c -k --sequesterRsrc --keepParent \
             "$APP" \
-            "$OUT_DIR/tg-dlp-gui-macos-${{ matrix.goarch }}.zip"
+            "dist/${{ matrix.artifact_name }}/tg-dlp-gui-macos-${{ matrix.goarch }}.zip"
 
           STAGING_DIR="$RUNNER_TEMP/dmg_stage_${{ matrix.goarch }}"
           mkdir -p "$STAGING_DIR"
@@ -429,3 +457,4 @@ jobs:
             dist/${{ matrix.artifact_name }}/tg-dlp-gui-macos-${{ matrix.goarch }}.dmg
           if-no-files-found: error
           retention-days: 14
+          
