@@ -335,7 +335,7 @@ jobs:
           fi
 
           WIN_EXE_PATH=$(winepath -w "$PWD/$OUT_DIR/${{ matrix.bin_name }}")
-          WIN_ISS_PATH=$(winepath -w "$PWD/installer/tg-dlp-gui.iss")
+          WIN_ISS_PATH=$(winepath -w "$PWD/installer/setup.iss")
           WIN_OUT_DIR=$(winepath -w "$PWD/$OUT_DIR")
 
           WINEDEBUG=-all xvfb-run -a wine "$ISCC_BIN" \
@@ -457,4 +457,3 @@ jobs:
             dist/${{ matrix.artifact_name }}/tg-dlp-gui-macos-${{ matrix.goarch }}.dmg
           if-no-files-found: error
           retention-days: 14
-          
