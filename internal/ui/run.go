@@ -1239,8 +1239,18 @@ func Run() {
 			}
 
 			close(finished)
+
+			// Let the PTY reader consume any output already buffered by the OS.
+			// Unix PTYs normally reach EOF as soon as the child exits. ConPTY can
+			// keep its output pipe open until the pseudo console is closed, so use
+			// a bounded drain period before closing it to unblock the scanner.
+			select {
+			case <-scanDone:
+			case <-time.After(500 * time.Millisecond):
+				closePTY()
+				<-scanDone
+			}
 			closePTY()
-			<-scanDone
 
 			mu.Lock()
 			cancel = nil

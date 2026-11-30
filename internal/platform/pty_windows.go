@@ -5,7 +5,7 @@ package platform
 import (
 	"context"
 	"os/exec"
-	"strconv"
+	"sync"
 	"syscall"
 
 	conpty "github.com/EgeBalci/conpty-go"
@@ -13,6 +13,9 @@ import (
 
 type winPTY struct {
 	c *conpty.ConPty
+
+	closeOnce sync.Once
+	closeErr  error
 }
 
 func StartPTY(exePath string, args []string) (PTYSession, error) {
@@ -26,7 +29,7 @@ func StartPTY(exePath string, args []string) (PTYSession, error) {
 	return &winPTY{c: c}, nil
 }
 
-func (p *winPTY) Read(b []byte) (int, error)  { return p.c.Read(b) }
+func (p *winPTY) Read(b []byte) (int, error) { return p.c.Read(b) }
 
 func (p *winPTY) Write(b []byte) (int, error) { return p.c.Write(b) }
 
@@ -40,18 +43,12 @@ func (p *winPTY) Interrupt() {
 	_, _ = p.c.Write([]byte{0x03})
 }
 
-// Kill force-kills tg-dlp and its children. It targets only our own process
-// tree (by PID) so other running tg-dlp instances are left alone.
+// Kill terminates the process attached to this ConPTY. The pinned
+// conpty-go version does not expose the child PID, so avoid taskkill /IM:
+// that could terminate unrelated tg-dlp instances. Closing the ConPTY is
+// documented by conpty-go to terminate its attached process.
 func (p *winPTY) Kill() {
-	args := []string{"/F", "/T", "/IM", "tg-dlp.exe"} // fallback if PID is unavailable
-	if pp, ok := interface{}(p.c).(interface{ Pid() int }); ok {
-		if pid := pp.Pid(); pid > 0 {
-			args = []string{"/F", "/T", "/PID", strconv.Itoa(pid)}
-		}
-	}
-	kill := exec.Command("taskkill", args...)
-	HideConsole(kill)
-	_ = kill.Run()
+	_ = p.Close()
 }
 
 // HideConsole stops Windows from flashing a console window when a console
@@ -65,8 +62,10 @@ func HideConsole(cmd *exec.Cmd) {
 }
 
 func (p *winPTY) Close() error {
-	p.c.Close()
-	return nil
+	p.closeOnce.Do(func() {
+		p.closeErr = p.c.Close()
+	})
+	return p.closeErr
 }
 
 // RunInTerminal opens a new console window running tg-dlp (login / accounts).
