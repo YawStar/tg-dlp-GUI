@@ -32,8 +32,6 @@ import (
 	"tg-dlp_GUI/internal/tgdlp"
 )
 
-var exePathGlobal string
-
 type pendEntry struct {
 	key  string
 	text string
@@ -286,13 +284,14 @@ func Run() {
 	// --------------------------------------------------------
 
 	var (
-		mu       sync.Mutex
-		cancel   context.CancelFunc
-		killNow  func() // set only if a stop failed, so a 2nd click can force-kill again
-		logMu    sync.Mutex
-		hasLogin bool
-		stopping atomic.Bool
-		sawTotal atomic.Bool // true once tg-dlp prints "Total ..." lines (bulk mode)
+		mu             sync.Mutex
+		taskGeneration uint64
+		cancel         context.CancelFunc
+		killNow        func() // set only if a stop failed, so a 2nd click can force-kill again
+		logMu          sync.Mutex
+		hasLogin       bool
+		stopping       atomic.Bool
+		sawTotal       atomic.Bool // true once tg-dlp prints "Total ..." lines (bulk mode)
 
 		// bulk-mode aggregate stats (protected by pendMu)
 		activeSpeed    = map[string]float64{}
@@ -309,7 +308,16 @@ func Run() {
 		pendStatus string
 		pendDirty  bool
 		logLines   []string // protected by logMu
+
+		backgroundStop     = make(chan struct{})
+		backgroundStopOnce sync.Once
 	)
+
+	loginAvailable := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return hasLogin
+	}
 
 	// --------------------------------------------------------
 	// Progress & Log Components
@@ -527,7 +535,12 @@ func Run() {
 	go func() {
 		t := time.NewTicker(150 * time.Millisecond)
 		defer t.Stop()
-		for range t.C {
+		for {
+			select {
+			case <-backgroundStop:
+				return
+			case <-t.C:
+			}
 			pendMu.Lock()
 			if !pendDirty {
 				pendMu.Unlock()
@@ -595,12 +608,12 @@ func Run() {
 	// --------------------------------------------------------
 
 	var (
-		actionBtn   *widget.Button
-		actionView  fyne.CanvasObject
-		btnBg       *canvas.Rectangle
-		btnLabel    *canvas.Text
-		btnIcon     *canvas.Image
-		isHovered   bool
+		actionBtn  *widget.Button
+		actionView fyne.CanvasObject
+		btnBg      *canvas.Rectangle
+		btnLabel   *canvas.Text
+		btnIcon    *canvas.Image
+		isHovered  bool
 	)
 
 	// one icon per action label (see getActionLabel); the icon is always white on the coloured button
@@ -1022,6 +1035,8 @@ func Run() {
 			mu.Unlock()
 			return
 		}
+		taskGeneration++
+		taskID := taskGeneration
 		ctx, c := context.WithCancel(context.Background())
 		cancel = c
 		killNow = nil
@@ -1036,19 +1051,21 @@ func Run() {
 
 		if err != nil {
 			mu.Lock()
-			cancel = nil
+			if taskGeneration == taskID {
+				cancel = nil
+				killNow = nil
+			}
 			mu.Unlock()
 			c()
 			appendLogAndStats("[!] Error: " + err.Error())
 			fyne.Do(func() {
 				statusLabel.SetText("tg-dlp not found")
 				platform.SetTaskbarError(w)
-				setActionState(getActionLabel(commandSelect.Selected, false), hasLogin)
+				setActionState(getActionLabel(commandSelect.Selected, false), loginAvailable())
 				showTgDlpNotFoundDialog(w)
 			})
 			return
 		}
-		exePathGlobal = exePath
 
 		// ---- history: record this task and open its log file ----
 		// (only the 8 main commands; settings helpers like Config Password / Logout are not recorded)
@@ -1121,7 +1138,10 @@ func Run() {
 				appendLogAndStats("[error] ConPTY start failed: " + err.Error())
 				finishHistory("failed", -1)
 				mu.Lock()
-				cancel = nil
+				if taskGeneration == taskID {
+					cancel = nil
+					killNow = nil
+				}
 				mu.Unlock()
 				c()
 				fyne.Do(func() {
@@ -1129,7 +1149,7 @@ func Run() {
 					infiniteBar.Stop()
 					infiniteBar.Hide()
 					platform.SetTaskbarError(w)
-					setActionState(getActionLabel(commandSelect.Selected, false), hasLogin)
+					setActionState(getActionLabel(commandSelect.Selected, false), loginAvailable())
 				})
 				return
 			}
@@ -1176,6 +1196,10 @@ func Run() {
 					// 4) stop failed: never leave the user locked out; let them retry
 					appendLogAndStats("[warn] tg-dlp did not exit yet - press Stop Task again")
 					mu.Lock()
+					if taskGeneration != taskID || cancel == nil {
+						mu.Unlock()
+						return
+					}
 					killNow = func() {
 						pty.Kill()
 						closePTY()
@@ -1253,7 +1277,10 @@ func Run() {
 			closePTY()
 
 			mu.Lock()
-			cancel = nil
+			if taskGeneration == taskID {
+				cancel = nil
+				killNow = nil
+			}
 			mu.Unlock()
 
 			if ctx.Err() != nil {
@@ -1329,7 +1356,7 @@ func Run() {
 				infiniteBar.Stop()
 				infiniteBar.Hide()
 				progressBar.Show()
-				setActionState(getActionLabel(commandSelect.Selected, false), hasLogin)
+				setActionState(getActionLabel(commandSelect.Selected, false), loginAvailable())
 				if runAfter {
 					runAfterTask(a, w, afterSelect.Selected, quitApp)
 				}
@@ -1560,7 +1587,7 @@ func Run() {
 			fyne.Do(func() {
 				statusLabel.SetText(err.Error())
 				dialog.ShowError(err, w)
-				setActionState(getActionLabel(commandSelect.Selected, false), hasLogin)
+				setActionState(getActionLabel(commandSelect.Selected, false), loginAvailable())
 			})
 			return
 		}
@@ -1637,6 +1664,8 @@ func Run() {
 	// --------------------------------------------------------
 
 	refreshAccountStatus := func(showPopup bool) {
+		proxyValue := strings.TrimSpace(proxyEntry.Text)
+		noProxyValue := noProxyCheck.Checked
 		go func() {
 			exePath, err := tgdlp.ResolvePath()
 			if err != nil {
@@ -1648,9 +1677,8 @@ func Run() {
 				})
 				return
 			}
-			exePathGlobal = exePath
 
-			outStr, loggedIn := tgdlp.CheckWhoAmI(exePath, strings.TrimSpace(proxyEntry.Text), noProxyCheck.Checked)
+			outStr, loggedIn := tgdlp.CheckWhoAmI(exePath, proxyValue, noProxyValue)
 			mu.Lock()
 			hasLogin = loggedIn
 			running := cancel != nil
@@ -1990,7 +2018,6 @@ func Run() {
 			})
 			return
 		}
-		exePathGlobal = exePath
 
 		outStr, loggedIn := tgdlp.CheckWhoAmI(exePath, startProxy, startNoProxy)
 		mu.Lock()
@@ -2021,7 +2048,12 @@ func Run() {
 		last := ""
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
-		for range t.C {
+		for {
+			select {
+			case <-backgroundStop:
+				return
+			case <-t.C:
+			}
 			fyne.Do(func() {
 				c := snapshotConfig()
 				b, err := json.Marshal(c)
@@ -2036,6 +2068,7 @@ func Run() {
 	}()
 
 	quitApp = func() {
+		backgroundStopOnce.Do(func() { close(backgroundStop) })
 		_ = persist.SaveConfig(snapshotConfig())
 		mu.Lock()
 		if cancel != nil {

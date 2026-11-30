@@ -30,7 +30,6 @@ func runCommandWithPopup(
 			})
 			return
 		}
-		exePathGlobal = exePath
 
 		var fullArgs []string
 		if proxyURL != "" {
@@ -77,7 +76,6 @@ func runInteractiveInTerminal(
 			})
 			return
 		}
-		exePathGlobal = exePath
 
 		if err := platform.RunInTerminal(exePath, args); err != nil {
 			fyne.Do(func() {
