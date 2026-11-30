@@ -1227,6 +1227,17 @@ func Run() {
 			}()
 
 			exitCode, waitErr := pty.Wait()
+
+			// Trigger the OS notification as soon as the process exits.
+			// Do not make the notification wait for PTY scanner cleanup.
+			if ctx.Err() != nil {
+				notifyTask(taskTitle + " cancelled.")
+			} else if waitErr != nil || exitCode != 0 {
+				notifyTask(taskTitle + " failed.")
+			} else {
+				notifyTask(taskTitle + " finished!")
+			}
+
 			close(finished)
 			closePTY()
 			<-scanDone
@@ -1241,21 +1252,18 @@ func Run() {
 					statusLabel.SetText(taskTitle + " cancelled")
 					platform.ClearTaskbarProgress(w)
 				})
-				notifyTask(taskTitle+" cancelled.")
 			} else if waitErr != nil {
 				appendLogAndStats("[error] " + waitErr.Error())
 				fyne.Do(func() {
 					statusLabel.SetText(taskTitle + " failed")
 					platform.SetTaskbarError(w)
 				})
-				notifyTask(taskTitle+" failed.")
 			} else if exitCode != 0 {
 				appendLogAndStats(fmt.Sprintf("[error] tg-dlp exited with code %d", exitCode))
 				fyne.Do(func() {
 					statusLabel.SetText(taskTitle + " failed")
 					platform.SetTaskbarError(w)
 				})
-				notifyTask(taskTitle+" failed.")
 			} else {
 				fyne.Do(func() {
 					barText = "100%"
@@ -1266,7 +1274,6 @@ func Run() {
 					platform.ClearTaskbarProgress(w)
 				})
 				appendLogAndStats("[done] All tasks completed!")
-				notifyTask(taskTitle+" finished!")
 			}
 
 			hStatus := "finished"
