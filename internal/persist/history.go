@@ -24,10 +24,11 @@ type HistoryEntry struct {
 }
 
 type HistoryStore struct {
-	mu       sync.Mutex
-	path     string
-	entries  []HistoryEntry // oldest first
-	onChange func()         // optional, called after every change (any goroutine)
+	mu        sync.Mutex
+	persistMu sync.Mutex // serializes disk snapshots without holding mu during file I/O
+	path      string
+	entries   []HistoryEntry // oldest first
+	onChange  func()         // optional, called after every change (any goroutine)
 }
 
 func (h *HistoryStore) persistLocked() {
@@ -36,6 +37,39 @@ func (h *HistoryStore) persistLocked() {
 		return
 	}
 	_ = writeFileAtomic(h.path, b)
+}
+
+// persist snapshots the current entries under mu, then performs JSON encoding
+// and disk I/O without blocking readers of the in-memory history list.
+// persistMu ensures concurrent snapshots are written in a consistent order.
+func (h *HistoryStore) persist() {
+	h.persistMu.Lock()
+	defer h.persistMu.Unlock()
+
+	h.mu.Lock()
+	entries := make([]HistoryEntry, len(h.entries))
+	copy(entries, h.entries)
+	for i := range entries {
+		if entries[i].Form != nil {
+			form := *entries[i].Form
+			if form.Checks != nil {
+				checks := make(map[string]bool, len(form.Checks))
+				for key, value := range form.Checks {
+					checks[key] = value
+				}
+				form.Checks = checks
+			}
+			entries[i].Form = &form
+		}
+	}
+	path := h.path
+	h.mu.Unlock()
+
+	b, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = writeFileAtomic(path, b)
 }
 
 func (h *HistoryStore) notify() {
@@ -54,16 +88,20 @@ func (h *HistoryStore) SetOnChange(cb func()) {
 }
 
 func (h *HistoryStore) Add(e HistoryEntry) {
+	var remove []string
 	h.mu.Lock()
 	h.entries = append(h.entries, e)
 	for len(h.entries) > maxHistoryEntries {
 		if old := h.entries[0]; old.LogFile != "" {
-			_ = os.Remove(filepath.Join(LogsDir(), old.LogFile))
+			remove = append(remove, filepath.Join(LogsDir(), old.LogFile))
 		}
 		h.entries = h.entries[1:]
 	}
-	h.persistLocked()
 	h.mu.Unlock()
+	for _, path := range remove {
+		_ = os.Remove(path)
+	}
+	h.persist()
 	h.notify()
 }
 
@@ -75,37 +113,45 @@ func (h *HistoryStore) Update(e HistoryEntry) {
 			break
 		}
 	}
-	h.persistLocked()
 	h.mu.Unlock()
+	h.persist()
 	h.notify()
 }
 
 func (h *HistoryStore) Delete(id string) {
+	logPath := ""
 	h.mu.Lock()
 	for i := range h.entries {
 		if h.entries[i].ID == id {
 			if lf := h.entries[i].LogFile; lf != "" {
-				_ = os.Remove(filepath.Join(LogsDir(), lf))
+				logPath = filepath.Join(LogsDir(), lf)
 			}
 			h.entries = append(h.entries[:i], h.entries[i+1:]...)
 			break
 		}
 	}
-	h.persistLocked()
 	h.mu.Unlock()
+	if logPath != "" {
+		_ = os.Remove(logPath)
+	}
+	h.persist()
 	h.notify()
 }
 
 func (h *HistoryStore) Clear() {
+	var remove []string
 	h.mu.Lock()
 	for _, e := range h.entries {
 		if e.LogFile != "" {
-			_ = os.Remove(filepath.Join(LogsDir(), e.LogFile))
+			remove = append(remove, filepath.Join(LogsDir(), e.LogFile))
 		}
 	}
 	h.entries = nil
-	h.persistLocked()
 	h.mu.Unlock()
+	for _, path := range remove {
+		_ = os.Remove(path)
+	}
+	h.persist()
 	h.notify()
 }
 

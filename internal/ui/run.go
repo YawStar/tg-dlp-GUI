@@ -300,17 +300,19 @@ func Run() {
 		aggETA         string
 
 		// batched UI update state
-		pendMu     sync.Mutex
-		pendLog    []pendEntry
-		pendIdx    map[string]int
-		pendTotal  *progress.Progress
-		pendItem   progress.Progress
-		pendStatus string
-		pendDirty  bool
-		logLines   []string // protected by logMu
+		pendMu         sync.Mutex
+		pendLog        []pendEntry
+		pendIdx        map[string]int
+		pendTotal      *progress.Progress
+		pendItem       progress.Progress
+		pendStatus     string
+		pendDirty      bool
+		logLines       []string // protected by logMu
+		uiUpdateQueued atomic.Bool
 
 		backgroundStop     = make(chan struct{})
 		backgroundStopOnce sync.Once
+		configSaveCh       = make(chan persist.AppConfig, 1)
 	)
 
 	loginAvailable := func() bool {
@@ -426,7 +428,7 @@ func Run() {
 		if clean == "" {
 			return
 		}
-		prog := progress.ParseLine(clean)
+		prog := progress.ParseCleanLine(clean)
 		isTotal := strings.HasPrefix(clean, "Total")
 		// single-file mode prints a bare bar line (no file name, no "Total")
 		isBar := !isTotal && prog.HasPercent && strings.HasPrefix(clean, "[")
@@ -541,9 +543,17 @@ func Run() {
 				return
 			case <-t.C:
 			}
+			// Do not enqueue another UI callback while the previous one is still
+			// waiting in Fyne's event queue. Leave pending data untouched; the
+			// next tick will pick it up after the queued callback has run.
+			if !uiUpdateQueued.CompareAndSwap(false, true) {
+				continue
+			}
+
 			pendMu.Lock()
 			if !pendDirty {
 				pendMu.Unlock()
+				uiUpdateQueued.Store(false)
 				continue
 			}
 			lines, total, item, status := pendLog, pendTotal, pendItem, pendStatus
@@ -582,6 +592,7 @@ func Run() {
 			}
 
 			fyne.Do(func() {
+				defer uiUpdateQueued.Store(false)
 				if len(lines) > 0 {
 					logBox.SetText(text)
 					logBox.CursorRow = n
@@ -987,6 +998,20 @@ func Run() {
 
 	snapshotConfig := func() persist.AppConfig {
 		profiles[curCmd] = captureProfile()
+		// The snapshot is consumed by a background saver, so detach the maps
+		// from live UI state before returning it.
+		profileSnapshot := make(map[string]persist.FormProfile, len(profiles))
+		for name, profile := range profiles {
+			copyProfile := profile
+			if profile.Checks != nil {
+				copyChecks := make(map[string]bool, len(profile.Checks))
+				for key, value := range profile.Checks {
+					copyChecks[key] = value
+				}
+				copyProfile.Checks = copyChecks
+			}
+			profileSnapshot[name] = copyProfile
+		}
 		c := persist.AppConfig{
 			Command: commandSelect.Selected,
 			Theme:   "dark",
@@ -996,7 +1021,7 @@ func Run() {
 				"skipFlood": skipFloodCheck.Checked,
 				"debug":     debugCheck.Checked,
 			},
-			Profiles:  profiles,
+			Profiles:  profileSnapshot,
 			AfterTask: afterSelect.Selected,
 		}
 		if !isDarkTheme {
@@ -2043,9 +2068,33 @@ func Run() {
 	// Window Close Handler
 	// --------------------------------------------------------
 
-	// Auto-save the configuration whenever it changed (checked every 2s)
+	// Persist config snapshots on a worker so JSON encoding and disk I/O do
+	// not run on Fyne's UI thread. The one-slot channel keeps only the newest
+	// pending snapshot if the disk is slower than the autosave interval.
+	configSaveDone := make(chan struct{})
 	go func() {
+		defer close(configSaveDone)
 		last := ""
+		for {
+			select {
+			case <-backgroundStop:
+				return
+			case c := <-configSaveCh:
+				b, err := json.Marshal(c)
+				if err != nil || string(b) == last {
+					continue
+				}
+				if persist.SaveConfig(c) == nil {
+					last = string(b)
+				}
+			}
+		}
+	}()
+
+	// Auto-save the configuration whenever it changed (checked every 2s).
+	// Only the UI-safe snapshot is taken on the UI thread; file I/O is handled
+	// by the worker above.
+	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
 		for {
@@ -2055,13 +2104,24 @@ func Run() {
 			case <-t.C:
 			}
 			fyne.Do(func() {
-				c := snapshotConfig()
-				b, err := json.Marshal(c)
-				if err != nil || string(b) == last {
+				select {
+				case <-backgroundStop:
 					return
+				default:
 				}
-				if persist.SaveConfig(c) == nil {
-					last = string(b)
+				c := snapshotConfig()
+				select {
+				case configSaveCh <- c:
+				default:
+					// Replace a stale queued snapshot with the newest UI state.
+					select {
+					case <-configSaveCh:
+					default:
+					}
+					select {
+					case configSaveCh <- c:
+					default:
+					}
 				}
 			})
 		}
@@ -2069,6 +2129,7 @@ func Run() {
 
 	quitApp = func() {
 		backgroundStopOnce.Do(func() { close(backgroundStop) })
+		<-configSaveDone
 		_ = persist.SaveConfig(snapshotConfig())
 		mu.Lock()
 		if cancel != nil {
