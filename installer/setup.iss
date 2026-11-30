@@ -3,11 +3,11 @@
 #endif
 
 #ifndef OutputBaseName
-  #define OutputBaseName "tg-dlp-GUI_v1.0.1.5_Windows_x64_Setup"
+  #define OutputBaseName "tg-dlp-GUI_Setup"
 #endif
 
 #ifndef AppVersionStr
-  #define AppVersionStr "1.0.1.5"
+  #define AppVersionStr "0.0.0.0"
 #endif
 
 [Setup]

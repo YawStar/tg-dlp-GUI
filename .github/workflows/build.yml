@@ -107,23 +107,42 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve version tag
+      - name: Resolve version from VERSION
         id: ver
+        shell: bash
         run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG_VER="${{ github.ref_name }}"
-          else
-            TAG_VER="v1.0.1.5"
+          set -euo pipefail
+          NUM_VER="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "$NUM_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid VERSION file: $NUM_VER (expected X.Y.Z.BUILD)"
+            exit 1
           fi
-          NUM_VER="${TAG_VER#v}"
+          TAG_VER="v${NUM_VER}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            if [[ "${GITHUB_REF_NAME}" != "$TAG_VER" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match VERSION (${TAG_VER})"
+              exit 1
+            fi
+            TAG_VER="${GITHUB_REF_NAME}"
+          fi
+          RELEASE_DATE="$(git log -1 --format=%cs)"
           echo "tag_ver=${TAG_VER}" >> "$GITHUB_OUTPUT"
           echo "num_ver=${NUM_VER}" >> "$GITHUB_OUTPUT"
+          echo "release_date=${RELEASE_DATE}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Generate versioned Windows resource JSON (Go)
+        if: matrix.goos == 'windows'
+        run: |
+          go run ./scripts/versiongen \
+            -output build/winres/winres.json \
+            -original-filename "${{ matrix.bin_name }}"
+          cp winres/icon_256.png build/winres/icon_256.png
 
       # Linux AMD64 dependencies
       - name: Install Linux AMD64 dependencies
@@ -222,15 +241,12 @@ jobs:
       - name: Generate Windows resources
         if: matrix.goos == 'windows'
         run: |
-          test -f winres/winres.json || { echo "::error::winres/winres.json is missing"; exit 1; }
-
-          cp -r winres "$RUNNER_TEMP/winres"
-          sed -i 's/tg-dlp-gui-windows-amd64\.exe/${{ matrix.bin_name }}/g' \
-            "$RUNNER_TEMP/winres/winres.json"
+          test -f build/winres/winres.json || { echo "::error::Generated winres JSON is missing"; exit 1; }
+          test -f build/winres/icon_256.png || { echo "::error::Windows icon is missing"; exit 1; }
 
           cd cmd/tg-dlp-gui
           go-winres make \
-            --in "$RUNNER_TEMP/winres/winres.json" \
+            --in ../../build/winres/winres.json \
             --out rsrc \
             --arch ${{ matrix.goarch }}
           ls -l rsrc_windows_*.syso
@@ -259,7 +275,7 @@ jobs:
 
           go build \
             -trimpath \
-            -ldflags="-s -w" \
+            -ldflags="-s -w -X tg-dlp_GUI/internal/version.Number=${{ steps.ver.outputs.num_ver }} -X tg-dlp_GUI/internal/version.ReleaseDate=${{ steps.ver.outputs.release_date }}" \
             -o "$STAGE_DIR/tg-dlp-gui" \
             ./cmd/tg-dlp-gui
           chmod 755 "$STAGE_DIR/tg-dlp-gui"
@@ -357,7 +373,7 @@ jobs:
           EXE_FILE="$PORT_DIR/tg-dlp-gui.exe"
           go build \
             -trimpath \
-            -ldflags="-H=windowsgui -s -w" \
+            -ldflags="-H=windowsgui -s -w -X tg-dlp_GUI/internal/version.Number=${{ steps.ver.outputs.num_ver }} -X tg-dlp_GUI/internal/version.ReleaseDate=${{ steps.ver.outputs.release_date }}" \
             -o "$EXE_FILE" \
             ./cmd/tg-dlp-gui
           test -f "$EXE_FILE"
@@ -413,7 +429,7 @@ jobs:
 
           go build \
             -trimpath \
-            -ldflags="-s -w" \
+            -ldflags="-s -w -X tg-dlp_GUI/internal/version.Number=${{ steps.ver.outputs.num_ver }} -X tg-dlp_GUI/internal/version.ReleaseDate=${{ steps.ver.outputs.release_date }}" \
             -o "$APP/Contents/MacOS/tg-dlp-gui" \
             ./cmd/tg-dlp-gui
 

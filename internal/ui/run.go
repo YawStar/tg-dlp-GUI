@@ -1280,14 +1280,14 @@ func Run() {
 
 			exitCode, waitErr := pty.Wait()
 
-			// Trigger the OS notification as soon as the process exits.
-			// Do not make the notification wait for PTY scanner cleanup.
-			if ctx.Err() != nil {
-				notifyTask(taskTitle + " cancelled.")
-			} else if waitErr != nil || exitCode != 0 {
-				notifyTask(taskTitle + " failed.")
-			} else {
-				notifyTask(taskTitle + " finished!")
+			// Notify only when the task completes or fails.
+			// User-initiated cancellation does not require an OS notification.
+			if ctx.Err() == nil {
+				if waitErr != nil || exitCode != 0 {
+					notifyTask(taskTitle + " failed.")
+				} else {
+					notifyTask(taskTitle + " finished!")
+				}
 			}
 
 			close(finished)

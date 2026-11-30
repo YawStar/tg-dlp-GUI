@@ -1,7 +1,9 @@
 {
   "RT_GROUP_ICON": {
     "APP": {
-      "0000": ["icon_256.png"]
+      "0000": [
+        "icon_256.png"
+      ]
     }
   },
   "RT_MANIFEST": {
@@ -22,20 +24,20 @@
     "#1": {
       "0409": {
         "fixed": {
-          "file_version": "1.0.1.5",
-          "product_version": "1.0.1.5"
+          "file_version": "@VERSION@",
+          "product_version": "@VERSION@"
         },
         "info": {
           "0409": {
             "Comments": "tg-dlp desktop GUI",
             "CompanyName": "YawStar Corporation",
             "FileDescription": "tg-dlp GUI",
-            "FileVersion": "1.0.1.5",
+            "FileVersion": "@VERSION@",
             "InternalName": "tg-dlp_GUI",
             "LegalCopyright": "Copyright © YawStar Corporation",
-            "OriginalFilename": "tg-dlp-gui-windows-amd64.exe",
+            "OriginalFilename": "@ORIGINAL_FILENAME@",
             "ProductName": "tg-dlp GUI",
-            "ProductVersion": "1.0.1.5"
+            "ProductVersion": "@VERSION@"
           }
         }
       }

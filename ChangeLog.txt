@@ -1,0 +1,8 @@
+version 1.0.1.6
+    Fixed Notification Delay
+    Fixed PTY & Process Management — Process Cleanup and Synchronization
+    Fixed Concurrency — Goroutine and Race Condition
+    Optimize Performance — Scanner, UI Refresh, File I/O
+    Fixed Notification Logic
+    Added Single Source of Truth (SSOT) Version Management System
+
