@@ -28,8 +28,8 @@ jobs:
             runner: ubuntu-22.04
             goos: linux
             goarch: amd64
+            arch_label: amd64
             deb_arch: amd64
-            appimage_arch: x86_64
             cc: gcc
             cgo_cflags: ""
             cgo_ldflags: ""
@@ -42,8 +42,8 @@ jobs:
             runner: ubuntu-22.04
             goos: linux
             goarch: "386"
+            arch_label: i386
             deb_arch: i386
-            appimage_arch: i686
             cc: gcc
             cgo_cflags: "-m32"
             cgo_ldflags: "-m32"
@@ -56,7 +56,7 @@ jobs:
             runner: ubuntu-22.04
             goos: windows
             goarch: amd64
-            installer_tag: installer_x64
+            win_arch_label: x64
             cc: x86_64-w64-mingw32-gcc
             cgo_cflags: ""
             cgo_ldflags: ""
@@ -69,7 +69,7 @@ jobs:
             runner: ubuntu-22.04
             goos: windows
             goarch: "386"
-            installer_tag: installer_x32-bit
+            win_arch_label: x32
             cc: i686-w64-mingw32-gcc
             cgo_cflags: ""
             cgo_ldflags: ""
@@ -82,6 +82,7 @@ jobs:
             runner: macos-15-intel
             goos: darwin
             goarch: amd64
+            mac_arch_label: Intel
             cc: clang
             cgo_cflags: ""
             cgo_ldflags: ""
@@ -94,6 +95,7 @@ jobs:
             runner: macos-latest
             goos: darwin
             goarch: arm64
+            mac_arch_label: Apple_Silicon
             cc: clang
             cgo_cflags: ""
             cgo_ldflags: ""
@@ -104,6 +106,18 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: ver
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG_VER="${{ github.ref_name }}"
+          else
+            TAG_VER="v1.0.1.5"
+          fi
+          NUM_VER="${TAG_VER#v}"
+          echo "tag_ver=${TAG_VER}" >> "$GITHUB_OUTPUT"
+          echo "num_ver=${NUM_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -120,6 +134,7 @@ jobs:
             gcc \
             pkg-config \
             dpkg-dev \
+            zip \
             libgl1-mesa-dev \
             libwayland-dev \
             libxkbcommon-dev \
@@ -141,6 +156,7 @@ jobs:
             g++-multilib \
             pkg-config \
             dpkg-dev \
+            zip \
             libgl1-mesa-dev:i386 \
             libwayland-dev:i386 \
             libxkbcommon-dev:i386 \
@@ -155,14 +171,16 @@ jobs:
       - name: Install appimagetool
         if: matrix.goos == 'linux'
         run: |
-          curl -fL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
+          curl -fSL --retry 3 --retry-delay 2 \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" \
+            -o /tmp/appimagetool
           chmod +x /tmp/appimagetool
 
-      # Windows MinGW + Wine + Inno Setup dependencies (continues even if Inno download fails)
+      # Windows MinGW + Wine + Inno Setup dependencies (fails immediately on error)
       - name: Install Windows cross-compilers and Inno Setup
-        id: inno
         if: matrix.goos == 'windows'
         run: |
+          set -e
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -172,34 +190,36 @@ jobs:
             wine32 \
             wine64 \
             xvfb \
+            zip \
             curl
 
-          HAS_INNO=0
-          if curl -fSL --retry 2 --retry-delay 2 \
-               "https://files.jrsoftware.org/is/6/innosetup-6.3.3.exe" \
-               -o /tmp/innosetup.exe || \
-             curl -fSL --retry 2 --retry-delay 2 \
-               "https://jrsoftware.org/download.php/is.exe" \
-               -o /tmp/innosetup.exe; then
-            if WINEDEBUG=-all xvfb-run -a wine /tmp/innosetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-; then
-              HAS_INNO=1
-            else
-              echo "::warning::Inno Setup wine installer failed; skipping installer build."
-            fi
-          else
-            echo "::warning::Inno Setup download returned an error (such as 404); skipping installer build."
+          export WINEPREFIX="$HOME/.wine"
+          export WINEDEBUG=-all
+
+          curl -fSL --retry 3 --retry-delay 2 \
+            "https://github.com/jrsoftware/issrc/releases/download/is-6_3_3/innosetup-6.3.3.exe" \
+            -o /tmp/innosetup.exe || \
+          curl -fSL --retry 3 --retry-delay 2 \
+            "https://files.jrsoftware.org/is/6/innosetup-6.3.3.exe" \
+            -o /tmp/innosetup.exe
+
+          xvfb-run -a wine /tmp/innosetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+
+          ISCC_BIN=$(find "$WINEPREFIX" -iname "ISCC.exe" 2>/dev/null | head -n 1)
+          if [ -z "$ISCC_BIN" ] || [ ! -f "$ISCC_BIN" ]; then
+            echo "::error::ISCC.exe not found after Inno Setup installation"
+            exit 1
           fi
+          echo "Installed ISCC at: $ISCC_BIN"
 
-          echo "has_inno=${HAS_INNO}" >> "$GITHUB_OUTPUT"
-
-      # Windows resources: icon + version info (Details tab) + manifest
+      # Windows resources
       - name: Install go-winres
         if: matrix.goos == 'windows'
         run: |
           go install github.com/tc-hib/go-winres@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      - name: Generate Windows resources (icon, version info, manifest)
+      - name: Generate Windows resources
         if: matrix.goos == 'windows'
         run: |
           test -f winres/winres.json || { echo "::error::winres/winres.json is missing"; exit 1; }
@@ -215,7 +235,7 @@ jobs:
             --arch ${{ matrix.goarch }}
           ls -l rsrc_windows_*.syso
 
-      # Build Linux binary + .deb + AppImage
+      # Build Linux Portable Zip + AppImage + .deb
       - name: Build Linux packages
         if: matrix.goos == 'linux'
         env:
@@ -226,22 +246,25 @@ jobs:
           CGO_CFLAGS: ${{ matrix.cgo_cflags }}
           CGO_LDFLAGS: ${{ matrix.cgo_ldflags }}
         run: |
+          set -e
           if [ -n "${{ matrix.pkg_config_libdir }}" ]; then
             export PKG_CONFIG_LIBDIR="${{ matrix.pkg_config_libdir }}"
           fi
 
           OUT_DIR="dist/${{ matrix.artifact_name }}"
-          mkdir -p "$OUT_DIR"
+          STAGE_DIR="$RUNNER_TEMP/linux_portable_${{ matrix.goarch }}"
+          rm -rf "$OUT_DIR" "$STAGE_DIR"
+          mkdir -p "$OUT_DIR" "$STAGE_DIR"
 
           go build \
             -trimpath \
             -ldflags="-s -w" \
-            -o "$OUT_DIR/${{ matrix.bin_name }}" \
+            -o "$STAGE_DIR/tg-dlp-gui" \
             ./cmd/tg-dlp-gui
+          chmod 755 "$STAGE_DIR/tg-dlp-gui"
 
-          cp assets/app-icon.png "$OUT_DIR/app-icon.png"
-
-          cat > "$OUT_DIR/tg-dlp-gui.desktop" << EOF
+          cp assets/app-icon.png "$STAGE_DIR/app-icon.png"
+          cat > "$STAGE_DIR/tg-dlp-gui.desktop" << 'EOF'
           [Desktop Entry]
           Type=Application
           Name=tg-dlp GUI
@@ -251,21 +274,27 @@ jobs:
           Categories=Utility;Network;
           EOF
 
-          # 1. Build .deb package
+          # 1. Portable Zip
+          PORTABLE_ZIP="$PWD/$OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_Linux_${{ matrix.arch_label }}_Portable.zip"
+          (cd "$STAGE_DIR" && zip -qr "$PORTABLE_ZIP" .)
+          test -f "$PORTABLE_ZIP"
+
+          # 2. .deb package
           DEB_ROOT="$RUNNER_TEMP/deb_${{ matrix.goarch }}"
+          rm -rf "$DEB_ROOT"
           mkdir -p "$DEB_ROOT/DEBIAN"
           mkdir -p "$DEB_ROOT/usr/bin"
           mkdir -p "$DEB_ROOT/usr/share/applications"
           mkdir -p "$DEB_ROOT/usr/share/icons/hicolor/512x512/apps"
 
-          cp "$OUT_DIR/${{ matrix.bin_name }}" "$DEB_ROOT/usr/bin/tg-dlp-gui"
+          cp "$STAGE_DIR/tg-dlp-gui" "$DEB_ROOT/usr/bin/tg-dlp-gui"
           chmod 755 "$DEB_ROOT/usr/bin/tg-dlp-gui"
-          cp "$OUT_DIR/tg-dlp-gui.desktop" "$DEB_ROOT/usr/share/applications/tg-dlp-gui.desktop"
+          cp "$STAGE_DIR/tg-dlp-gui.desktop" "$DEB_ROOT/usr/share/applications/tg-dlp-gui.desktop"
           cp assets/app-icon.png "$DEB_ROOT/usr/share/icons/hicolor/512x512/apps/tg-dlp-gui.png"
 
           cat > "$DEB_ROOT/DEBIAN/control" << EOF
           Package: tg-dlp-gui
-          Version: 1.0.0
+          Version: ${{ steps.ver.outputs.num_ver }}
           Section: utils
           Priority: optional
           Architecture: ${{ matrix.deb_arch }}
@@ -273,18 +302,21 @@ jobs:
           Description: tg-dlp GUI desktop application built with Fyne
           EOF
 
-          dpkg-deb --build "$DEB_ROOT" "$OUT_DIR/tg-dlp-gui-linux-${{ matrix.deb_arch }}.deb"
+          DEB_FILE="$OUT_DIR/tg-dlp-gui_${{ steps.ver.outputs.num_ver }}_${{ matrix.deb_arch }}.deb"
+          dpkg-deb --build "$DEB_ROOT" "$DEB_FILE"
+          test -f "$DEB_FILE"
 
-          # 2. Build AppImage
+          # 3. AppImage
           APPDIR="$RUNNER_TEMP/AppDir_${{ matrix.goarch }}"
+          rm -rf "$APPDIR"
           mkdir -p "$APPDIR/usr/bin"
           mkdir -p "$APPDIR/usr/share/applications"
           mkdir -p "$APPDIR/usr/share/icons/hicolor/512x512/apps"
 
-          cp "$OUT_DIR/${{ matrix.bin_name }}" "$APPDIR/usr/bin/tg-dlp-gui"
+          cp "$STAGE_DIR/tg-dlp-gui" "$APPDIR/usr/bin/tg-dlp-gui"
           chmod 755 "$APPDIR/usr/bin/tg-dlp-gui"
-          cp "$OUT_DIR/tg-dlp-gui.desktop" "$APPDIR/tg-dlp-gui.desktop"
-          cp "$OUT_DIR/tg-dlp-gui.desktop" "$APPDIR/usr/share/applications/tg-dlp-gui.desktop"
+          cp "$STAGE_DIR/tg-dlp-gui.desktop" "$APPDIR/tg-dlp-gui.desktop"
+          cp "$STAGE_DIR/tg-dlp-gui.desktop" "$APPDIR/usr/share/applications/tg-dlp-gui.desktop"
           cp assets/app-icon.png "$APPDIR/tg-dlp-gui.png"
           cp assets/app-icon.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/tg-dlp-gui.png"
 
@@ -295,12 +327,14 @@ jobs:
           EOF
           chmod 755 "$APPDIR/AppRun"
 
-          ARCH=${{ matrix.appimage_arch }} /tmp/appimagetool --no-appstream \
+          APPIMAGE_FILE="$OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_Linux_${{ matrix.arch_label }}.AppImage"
+          ARCH=${{ matrix.arch_label }} /tmp/appimagetool --no-appstream \
             "$APPDIR" \
-            "$OUT_DIR/tg-dlp-gui-linux-${{ matrix.appimage_arch }}.AppImage"
+            "$APPIMAGE_FILE"
+          test -f "$APPIMAGE_FILE"
 
-      # Build Windows binary (always runs)
-      - name: Build Windows binary
+      # Build Windows Portable Zip + Setup.exe (fails if Inno Setup fails)
+      - name: Build Windows packages
         if: matrix.goos == 'windows'
         env:
           CGO_ENABLED: "1"
@@ -308,45 +342,54 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CC: ${{ matrix.cc }}
         run: |
-          OUT_DIR="dist/${{ matrix.artifact_name }}"
-          mkdir -p "$OUT_DIR"
+          set -e
+          test -f installer/setup.iss || { echo "::error::installer/setup.iss is missing"; exit 1; }
 
+          OUT_DIR="dist/${{ matrix.artifact_name }}"
+          PORT_DIR="$RUNNER_TEMP/win_portable_${{ matrix.goarch }}"
+          rm -rf "$OUT_DIR" "$PORT_DIR"
+          mkdir -p "$OUT_DIR" "$PORT_DIR"
+
+          EXE_FILE="$PORT_DIR/tg-dlp-gui.exe"
           go build \
             -trimpath \
             -ldflags="-H=windowsgui -s -w" \
-            -o "$OUT_DIR/${{ matrix.bin_name }}" \
+            -o "$EXE_FILE" \
             ./cmd/tg-dlp-gui
+          test -f "$EXE_FILE"
 
-          test -f "$OUT_DIR/${{ matrix.bin_name }}"
+          # 1. Portable Zip
+          ZIP_NAME="tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_Windows_${{ matrix.win_arch_label }}_Portable.zip"
+          (cd "$PORT_DIR" && zip -qr "$PWD/$OUT_DIR/${ZIP_NAME}" tg-dlp-gui.exe)
+          test -f "$OUT_DIR/${ZIP_NAME}"
 
-      # Build Inno Setup installer only when Inno Setup is available
-      - name: Build Windows installer
-        if: matrix.goos == 'windows' && steps.inno.outputs.has_inno == '1'
-        run: |
-          OUT_DIR="dist/${{ matrix.artifact_name }}"
-          ISCC_BIN="/root/.wine/drive_c/Program Files (x86)/Inno Setup 6/ISCC.exe"
-          if [ ! -f "$ISCC_BIN" ]; then
-            ISCC_BIN="/root/.wine/drive_c/Program Files/Inno Setup 6/ISCC.exe"
+          # 2. Setup.exe via Inno Setup
+          export WINEPREFIX="$HOME/.wine"
+          export WINEDEBUG=-all
+          ISCC_BIN=$(find "$WINEPREFIX" -iname "ISCC.exe" 2>/dev/null | head -n 1)
+          if [ -z "$ISCC_BIN" ] || [ ! -f "$ISCC_BIN" ]; then
+            echo "::error::ISCC.exe not found"
+            exit 1
           fi
 
-          if [ ! -f "$ISCC_BIN" ]; then
-            echo "::warning::ISCC.exe not found; skipping installer build."
-            exit 0
-          fi
-
-          WIN_EXE_PATH=$(winepath -w "$PWD/$OUT_DIR/${{ matrix.bin_name }}")
+          SETUP_BASE="tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_Windows_${{ matrix.win_arch_label }}_Setup"
+          WIN_EXE_PATH=$(winepath -w "$EXE_FILE")
           WIN_ISS_PATH=$(winepath -w "$PWD/installer/setup.iss")
           WIN_OUT_DIR=$(winepath -w "$PWD/$OUT_DIR")
 
-          WINEDEBUG=-all xvfb-run -a wine "$ISCC_BIN" \
+          xvfb-run -a wine "$ISCC_BIN" \
             "/DSourceExePath=${WIN_EXE_PATH}" \
-            "/DAppExeName=${{ matrix.bin_name }}" \
-            "/DOutputBaseName=${{ matrix.installer_tag }}" \
+            "/DAppExeName=tg-dlp-gui.exe" \
+            "/DOutputBaseName=${SETUP_BASE}" \
+            "/DAppVersionStr=${{ steps.ver.outputs.num_ver }}" \
             "/O${WIN_OUT_DIR}" \
             "$WIN_ISS_PATH"
 
-      # Build macOS App + DMG
-      - name: Build macOS App and DMG
+          test -f "$OUT_DIR/${SETUP_BASE}.exe"
+          ls -lh "$OUT_DIR"
+
+      # Build macOS Portable Zip + DMG
+      - name: Build macOS packages
         if: matrix.goos == 'darwin'
         env:
           CGO_ENABLED: "1"
@@ -354,9 +397,12 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CC: ${{ matrix.cc }}
         run: |
+          set -e
           OUT_DIR="dist/${{ matrix.artifact_name }}"
-          APP="$OUT_DIR/tg-dlp-gui.app"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
 
+          APP="$OUT_DIR/tg-dlp-gui.app"
           mkdir -p "$APP/Contents/MacOS"
           mkdir -p "$APP/Contents/Resources"
 
@@ -366,24 +412,22 @@ jobs:
             -o "$APP/Contents/MacOS/tg-dlp-gui" \
             ./cmd/tg-dlp-gui
 
-          ICONSET="$OUT_DIR/AppIcon.iconset"
+          ICONSET="$RUNNER_TEMP/AppIcon_${{ matrix.goarch }}.iconset"
+          rm -rf "$ICONSET"
           mkdir -p "$ICONSET"
 
           for sz in 16 32 128 256 512; do
             sips -z "$sz" "$sz" assets/app-icon.png \
               --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
-
             sz2=$((sz * 2))
             sips -z "$sz2" "$sz2" assets/app-icon.png \
               --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
           done
 
-          iconutil -c icns "$ICONSET" \
-            -o "$APP/Contents/Resources/AppIcon.icns"
-
+          iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
           rm -rf "$ICONSET"
 
-          cat > "$APP/Contents/Info.plist" << 'EOF'
+          cat > "$APP/Contents/Info.plist" << EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
           "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -398,6 +442,9 @@ jobs:
             <key>CFBundleName</key>
             <string>tg-dlp GUI</string>
 
+            <key>CFBundleShortVersionString</key>
+            <string>${{ steps.ver.outputs.num_ver }}</string>
+
             <key>CFBundleIconFile</key>
             <string>AppIcon</string>
 
@@ -410,50 +457,37 @@ jobs:
           </plist>
           EOF
 
+          # 1. Portable Zip
+          MAC_ZIP="$OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_macOS_${{ matrix.mac_arch_label }}_Portable.zip"
           ditto -c -k --sequesterRsrc --keepParent \
             "$APP" \
-            "dist/${{ matrix.artifact_name }}/tg-dlp-gui-macos-${{ matrix.goarch }}.zip"
+            "$MAC_ZIP"
+          test -f "$MAC_ZIP"
 
+          # 2. DMG
           STAGING_DIR="$RUNNER_TEMP/dmg_stage_${{ matrix.goarch }}"
+          rm -rf "$STAGING_DIR"
           mkdir -p "$STAGING_DIR"
           cp -R "$APP" "$STAGING_DIR/"
           ln -s /Applications "$STAGING_DIR/Applications"
 
+          MAC_DMG="$OUT_DIR/tg-dlp-GUI_${{ steps.ver.outputs.tag_ver }}_macOS_${{ matrix.mac_arch_label }}.dmg"
           hdiutil create \
-            -volname "tg-dlp GUI (${{ matrix.goarch }})" \
+            -volname "tg-dlp GUI (${{ matrix.mac_arch_label }})" \
             -srcfolder "$STAGING_DIR" \
             -ov \
             -format UDZO \
-            "$OUT_DIR/tg-dlp-gui-macos-${{ matrix.goarch }}.dmg"
+            "$MAC_DMG"
+          test -f "$MAC_DMG"
 
-      # Upload Linux artifacts
-      - name: Upload Linux artifact
-        if: matrix.goos == 'linux'
+          rm -rf "$APP"
+
+      # Upload artifacts
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
           path: dist/${{ matrix.artifact_name }}/
           if-no-files-found: error
           retention-days: 14
-
-      # Upload Windows artifacts
-      - name: Upload Windows artifact
-        if: matrix.goos == 'windows'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact_name }}
-          path: dist/${{ matrix.artifact_name }}/
-          if-no-files-found: error
-          retention-days: 14
-
-      # Upload macOS artifacts
-      - name: Upload macOS artifact
-        if: matrix.goos == 'darwin'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact_name }}
-          path: |
-            dist/${{ matrix.artifact_name }}/tg-dlp-gui-macos-${{ matrix.goarch }}.zip
-            dist/${{ matrix.artifact_name }}/tg-dlp-gui-macos-${{ matrix.goarch }}.dmg
-          if-no-files-found: error
-          retention-days: 14
+          
