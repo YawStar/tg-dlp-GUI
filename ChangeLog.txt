@@ -1,3 +1,27 @@
+version 1.0.1.8
+    Added Fetch Preview
+    Fixed Fetch Preview Layout
+    Fixed Queue Notification Logic
+    Added Queue Details
+    Added Queue Card Progressbar
+    Changed Slim Progressbar
+    Change Home and Queue and added Icon
+    Added tg-dlp Notfound new run button
+    Added Auto Account Management Open
+    Fixed minimum windows size
+    Added Queue Button Icons
+
+
+
+version 1.0.1.7
+    Added Task builder
+    Added command-integration
+    Fixed Global Toolbar
+    Fixed Scrollbar Spacing
+    Moved Progressbar and Log to Queue
+    Make Info Fetch Logic
+    Make Compact Layout
+
 version 1.0.1.6
     Fixed Notification Delay
     Fixed PTY & Process Management — Process Cleanup and Synchronization

@@ -37,6 +37,70 @@ type pendEntry struct {
 	text string
 }
 
+type queuedTask struct {
+	title       string
+	args        []string
+	target      string
+	form        persist.FormProfile
+	status      string
+	percent     float64
+	pctText     string
+	speedText   string
+	etaText     string
+	sizeText    string
+	fileName    string
+	hasProgress bool
+}
+
+// queueProgressBarLayout draws a slim, text-free progress track inside each
+// queue card. The first object is the track and the second is the filled part.
+type queueProgressBarLayout struct {
+	height float32
+	value  float64
+}
+
+func (l *queueProgressBarLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
+	return fyne.NewSize(0, l.height)
+}
+
+func (l *queueProgressBarLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	if len(objects) < 2 {
+		return
+	}
+	objects[0].Move(fyne.NewPos(0, 0))
+	objects[0].Resize(size)
+	value := l.value
+	if value < 0 {
+		value = 0
+	}
+	if value > 1 {
+		value = 1
+	}
+	objects[1].Move(fyne.NewPos(0, 0))
+	objects[1].Resize(fyne.NewSize(size.Width*float32(value), size.Height))
+}
+
+// queueArgValue returns the value immediately following a CLI flag.
+func queueArgValue(args []string, flag string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			return strings.TrimSpace(args[i+1])
+		}
+	}
+	return ""
+}
+
+// queueShortText keeps long URLs and paths compact in the queue list.
+func queueShortText(value string, maxRunes int) string {
+	runes := []rune(strings.ReplaceAll(strings.ReplaceAll(value, "\r", " "), "\n", " "))
+	if len(runes) <= maxRunes || maxRunes < 8 {
+		return string(runes)
+	}
+	left := (maxRunes - 3) * 2 / 3
+	right := maxRunes - 3 - left
+	return string(runes[:left]) + "..." + string(runes[len(runes)-right:])
+}
+
 // Run builds the main window and blocks until the application quits.
 func Run() {
 	// The app ID is what Windows shows in the notification header.
@@ -47,10 +111,12 @@ func Run() {
 	cfg, haveCfg := persist.LoadConfig()
 	historyDB := persist.OpenHistory()
 
-	if cfg.WinW >= 600 && cfg.WinH >= 450 {
+	// Restore the saved window size, or use the default size on first launch.
+	// Fyne's fyne.Window interface does not provide SetMinSize.
+	if cfg.WinW >= 600 && cfg.WinH >= 360 {
 		w.Resize(fyne.NewSize(cfg.WinW, cfg.WinH))
 	} else {
-		w.Resize(fyne.NewSize(820, 650))
+		w.Resize(fyne.NewSize(900, 650))
 	}
 
 	if len(assets.AppIcon) > 0 {
@@ -118,6 +184,12 @@ func Run() {
 
 	var themeImg, repoImg, infoImg, settingsImg, heartImg *canvas.Image
 	var themeView, repoView, infoView, settingsView, heartView fyne.CanvasObject
+	// Navigation and queue buttons are declared before applyTheme because
+	// that closure refreshes their icons when the application theme changes.
+	var mainNavBtn, queueNavBtn *widget.Button
+	var queueStartBtn, queuePauseBtn, queueStopBtn *widget.Button
+	var queueRemoveBtn, queueClearBtn *widget.Button
+	var queuePaused bool
 
 	applyTheme := func(dark bool) {
 		isDarkTheme = dark
@@ -139,6 +211,31 @@ func Run() {
 		infoImg.Resource = icons.info
 		settingsImg.Resource = icons.settings
 		heartImg.Resource = icons.heart
+		if mainNavBtn != nil {
+			mainNavBtn.SetIcon(icons.home)
+		}
+		if queueNavBtn != nil {
+			queueNavBtn.SetIcon(icons.queue)
+		}
+		if queueStartBtn != nil {
+			queueStartBtn.SetIcon(svgIconResource("queue_play.svg", queuePlaySVG, isDarkTheme))
+		}
+		if queuePauseBtn != nil {
+			if queuePaused {
+				queuePauseBtn.SetIcon(svgIconResource("queue_resume.svg", queuePlaySVG, isDarkTheme))
+			} else {
+				queuePauseBtn.SetIcon(svgIconResource("queue_pause.svg", queuePauseSVG, isDarkTheme))
+			}
+		}
+		if queueStopBtn != nil {
+			queueStopBtn.SetIcon(svgIconResource("queue_stop.svg", queueSquareSVG, isDarkTheme))
+		}
+		if queueRemoveBtn != nil {
+			queueRemoveBtn.SetIcon(svgIconResource("queue_remove.svg", queueRemoveSVG, isDarkTheme))
+		}
+		if queueClearBtn != nil {
+			queueClearBtn.SetIcon(svgIconResource("queue_clear.svg", queueClearSVG, isDarkTheme))
+		}
 		themeImg.Refresh()
 		repoImg.Refresh()
 		heartImg.Refresh()
@@ -164,6 +261,7 @@ func Run() {
 	})
 
 	var openSettingsAndAccountsDialog func()
+	var openManageAccountsDialog func()
 	settingsImg, settingsView = makeCircleIconBtn(activeIcons().settings, func() {
 		if openSettingsAndAccountsDialog != nil {
 			openSettingsAndAccountsDialog()
@@ -291,6 +389,7 @@ func Run() {
 		logMu          sync.Mutex
 		hasLogin       bool
 		stopping       atomic.Bool
+		previewRunning atomic.Bool
 		sawTotal       atomic.Bool // true once tg-dlp prints "Total ..." lines (bulk mode)
 
 		// bulk-mode aggregate stats (protected by pendMu)
@@ -313,6 +412,23 @@ func Run() {
 		backgroundStop     = make(chan struct{})
 		backgroundStopOnce sync.Once
 		configSaveCh       = make(chan persist.AppConfig, 1)
+
+		// Queue state is mutated on the Fyne UI thread. queueMode tells the
+		// command executor to defer After Action until the entire queue ends.
+		queueItems           []queuedTask
+		queueIndex           int
+		queueRunning         bool
+		queueStopRequested   bool
+		queueTaskActive      bool
+		queueAwaitingConfirm bool
+		queueHadFailure      bool
+		queueHasAfter        bool
+		queueMode            bool
+		queueTaskDone        func(string)
+		queueList            *widget.List
+		queueSelected        = -1
+		queueStatusLabel     *widget.Label
+		mainPageStack        *fyne.Container
 	)
 
 	loginAvailable := func() bool {
@@ -335,6 +451,7 @@ func Run() {
 	infiniteBar.Hide()
 
 	pctLabel := widget.NewLabel("N/A")
+	compactProgressLabel := widget.NewLabel("No active task")
 	speedLabel := widget.NewLabel("Speed: -")
 	etaLabel := widget.NewLabel("ETA: -")
 	sizeLabel := widget.NewLabel("Size: -")
@@ -370,7 +487,13 @@ func Run() {
 
 	// What to do when a task succeeds (saved in the config).
 	afterSelect := newAfterTaskSelect(cfg.AfterTask)
-	var quitApp func() // assigned with the window close handler below
+	var quitApp func()           // assigned with the window close handler below
+	var pendingTaskFinish func() // UI-thread only; deferred while the close prompt is open
+	var (
+		exitRequested   atomic.Bool
+		closePromptOpen atomic.Bool
+		quitting        atomic.Bool
+	)
 
 	resetStats := func() {
 		fyne.Do(func() {
@@ -382,6 +505,7 @@ func Run() {
 			infiniteBar.Hide()
 
 			pctLabel.SetText("N/A")
+			compactProgressLabel.SetText("No active task")
 			speedLabel.SetText("Speed: -")
 			etaLabel.SetText("ETA: -")
 			sizeLabel.SetText("Size: -")
@@ -392,6 +516,29 @@ func Run() {
 	}
 
 	updateProgress := func(prog progress.Progress, isTotal bool) {
+		if queueMode && queueTaskActive && queueIndex >= 0 && queueIndex < len(queueItems) {
+			item := &queueItems[queueIndex]
+			if prog.HasPercent {
+				item.percent = prog.Percent
+				item.pctText = prog.PctText
+				item.hasProgress = true
+			}
+			if prog.SizeText != "" {
+				item.sizeText = prog.SizeText
+			}
+			if prog.SpeedText != "" {
+				item.speedText = prog.SpeedText
+			}
+			if prog.ETAText != "" {
+				item.etaText = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(prog.ETAText), "ETA:"))
+			}
+			if prog.FileName != "" {
+				item.fileName = prog.FileName
+			}
+			if queueList != nil {
+				queueList.Refresh()
+			}
+		}
 		if isTotal {
 			if prog.HasPercent {
 				barText = prog.PctText
@@ -400,16 +547,18 @@ func Run() {
 				}
 				progressBar.SetValue(prog.Percent)
 				pctLabel.SetText(prog.PctText)
+				compactProgressLabel.SetText(prog.PctText)
 				progressBar.Show()
 				infiniteBar.Stop()
 				infiniteBar.Hide()
 				if !stopping.Load() {
-					statusLabel.SetText(fmt.Sprintf("Running (%s)", prog.PctText))
+					statusLabel.SetText("Running")
 				}
 				platform.SetTaskbarProgress(w, prog.Percent)
 			}
 			if prog.SizeText != "" {
 				sizeLabel.SetText("Size: " + prog.SizeText)
+				compactProgressLabel.SetText(strings.TrimSpace(pctLabel.Text) + " · " + prog.SizeText)
 			}
 		} else {
 			if prog.FileName != "" {
@@ -417,6 +566,7 @@ func Run() {
 			}
 			if prog.SpeedText != "" {
 				speedLabel.SetText("Speed: " + prog.SpeedText)
+				compactProgressLabel.SetText(strings.TrimSpace(pctLabel.Text) + " · " + prog.SpeedText)
 			}
 			if prog.ETAText != "" {
 				cleanETA := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(prog.ETAText), "ETA:"))
@@ -622,12 +772,11 @@ func Run() {
 	// --------------------------------------------------------
 
 	var (
-		actionBtn  *widget.Button
-		actionView fyne.CanvasObject
-		btnBg      *canvas.Rectangle
-		btnLabel   *canvas.Text
-		btnIcon    *canvas.Image
-		isHovered  bool
+		actionBtn *widget.Button
+		btnBg     *canvas.Rectangle
+		btnLabel  *canvas.Text
+		btnIcon   *canvas.Image
+		isHovered bool
 	)
 
 	// one icon per action label (see getActionLabel); the icon is always white on the coloured button
@@ -769,7 +918,13 @@ func Run() {
 	infoOptsRow := container.NewHBox(saveInfoCheck)
 	purgeOptsRow := container.NewHBox(purgeTextCheck, purgeMediaCheck, purgeYesCheck)
 
-	var syncCommandUI func(selected string)
+	var (
+		syncCommandUI  func(selected string)
+		addQueueBtn    *widget.Button
+		fetchInfoBtn   *widget.Button
+		previewBtn     *widget.Button
+		mainActionArea *fyne.Container
+	)
 	syncCommandUI = func(selected string) {
 		mu.Lock()
 		running := cancel != nil
@@ -915,6 +1070,27 @@ func Run() {
 		primaryFieldLabel.Refresh()
 		secondaryFieldLabel.Refresh()
 
+		// Fetch Info is an immediate inspection action, not a queued operation.
+		// All other supported operations are prepared for sequential execution.
+		if addQueueBtn != nil && fetchInfoBtn != nil && previewBtn != nil {
+			if selected == "Info (info)" {
+				addQueueBtn.Hide()
+				previewBtn.Hide()
+				fetchInfoBtn.Show()
+			} else {
+				fetchInfoBtn.Hide()
+				addQueueBtn.Show()
+				if selected == "Download (dl)" {
+					previewBtn.Show()
+				} else {
+					previewBtn.Hide()
+				}
+			}
+			if mainActionArea != nil {
+				mainActionArea.Refresh()
+			}
+		}
+
 		mu.Lock()
 		loggedIn := hasLogin
 		mu.Unlock()
@@ -1055,7 +1231,15 @@ func Run() {
 		d.Show()
 	}
 
-	startCommandExecution := func(args []string, taskTitle string) {
+	startCommandExecution := func(args []string, taskTitle string, queuedSnapshot *queuedTask) {
+		if previewRunning.Load() {
+			dialog.ShowInformation("Preview Running", "Wait for the Telegram preview to finish before starting another task.", w)
+			return
+		}
+		// A non-nil queuedSnapshot is the authoritative marker that this process
+		// belongs to the queue. Do not depend on the mutable queueMode flag here:
+		// the process can finish asynchronously after other UI callbacks run.
+		isQueueTask := queuedSnapshot != nil
 		// Claim the running slot first so a second click can never start a
 		// second process.
 		mu.Lock()
@@ -1087,10 +1271,17 @@ func Run() {
 			c()
 			appendLogAndStats("[!] Error: " + err.Error())
 			fyne.Do(func() {
+				if exitRequested.Load() {
+					quitApp()
+					return
+				}
 				statusLabel.SetText("tg-dlp not found")
 				platform.SetTaskbarError(w)
 				setActionState(getActionLabel(commandSelect.Selected, false), loginAvailable())
 				showTgDlpNotFoundDialog(w)
+				if queueMode && queueTaskDone != nil {
+					queueTaskDone("failed")
+				}
 			})
 			return
 		}
@@ -1106,14 +1297,20 @@ func Run() {
 		}
 		persist.TaskLog.Store(nil)
 		hForm := captureProfile()
+		hTarget := strings.TrimSpace(primaryEntry.Text)
+		if queuedSnapshot != nil {
+			hForm = queuedSnapshot.form
+			hTarget = queuedSnapshot.target
+		}
 		hEntry := persist.HistoryEntry{
-			ID:      time.Now().Format("20060102-150405.000") + "-" + persist.CmdShortName(taskTitle),
-			Command: taskTitle,
-			Target:  strings.TrimSpace(primaryEntry.Text),
-			CmdLine: platform.BuildCommandLine("tg-dlp", persist.RedactArgs(args)),
-			Started: time.Now(),
-			Status:  "running",
-			Form:    &hForm,
+			ID:        time.Now().Format("20060102-150405.000") + "-" + persist.CmdShortName(taskTitle),
+			Command:   taskTitle,
+			Target:    hTarget,
+			CmdLine:   platform.BuildCommandLine("tg-dlp", persist.RedactArgs(args)),
+			Started:   time.Now(),
+			Status:    "running",
+			OutputDir: historyOutputDir(taskTitle, args),
+			Form:      &hForm,
 		}
 		hEntry.LogFile = hEntry.ID + ".log"
 		var hLog *persist.TaskLogger
@@ -1173,11 +1370,18 @@ func Run() {
 				mu.Unlock()
 				c()
 				fyne.Do(func() {
+					if exitRequested.Load() {
+						quitApp()
+						return
+					}
 					statusLabel.SetText("Unable to start tg-dlp")
 					infiniteBar.Stop()
 					infiniteBar.Hide()
 					platform.SetTaskbarError(w)
 					setActionState(getActionLabel(commandSelect.Selected, false), loginAvailable())
+					if queueMode && queueTaskDone != nil {
+						queueTaskDone("failed")
+					}
 				})
 				return
 			}
@@ -1248,7 +1452,9 @@ func Run() {
 
 			// Info shows its own result dialog, so only the other tasks notify.
 			notifyTask := func(msg string) {
-				if !captureInfo {
+				// Queue tasks are reported once when the whole queue finishes.
+				// Standalone tasks keep their individual completion notification.
+				if !captureInfo && !isQueueTask {
 					notifyDone("tg-dlp GUI", msg)
 				}
 			}
@@ -1352,7 +1558,7 @@ func Run() {
 			// only the main commands (not Info or the settings helpers) and only on success
 			runAfter := hStatus == "finished" && recordHistory && !captureInfo
 
-			if captureInfo && ctx.Err() == nil && len(captured) > 0 {
+			if captureInfo && ctx.Err() == nil && !exitRequested.Load() {
 				// drop the "Account: ..." header line (we only want the target's info)
 				var shown []string
 				for _, ln := range captured {
@@ -1369,6 +1575,9 @@ func Run() {
 					shown = captured
 				}
 				infoText := strings.Join(shown, "\n")
+				if strings.TrimSpace(infoText) == "" {
+					infoText = "The Info command completed, but tg-dlp did not return any information. Check the Log for details."
+				}
 				infoTitle := "Info Result"
 				if waitErr != nil || exitCode != 0 {
 					infoTitle = "Info Failed"
@@ -1381,22 +1590,567 @@ func Run() {
 			c()
 
 			fyne.Do(func() {
-				infiniteBar.Stop()
-				infiniteBar.Hide()
-				progressBar.Show()
-				setActionState(getActionLabel(commandSelect.Selected, false), loginAvailable())
-				if runAfter {
-					runAfterTask(a, w, afterSelect.Selected, quitApp)
+				finishUI := func() {
+					infiniteBar.Stop()
+					infiniteBar.Hide()
+					progressBar.Show()
+					setActionState(getActionLabel(commandSelect.Selected, false), loginAvailable())
+					if isQueueTask {
+						if queueTaskDone != nil {
+							queueTaskDone(hStatus)
+						}
+						return
+					}
+					if runAfter && !exitRequested.Load() {
+						runAfterTask(a, w, afterSelect.Selected, quitApp)
+					}
 				}
+				if exitRequested.Load() {
+					quitApp()
+					return
+				}
+				if closePromptOpen.Load() {
+					pendingTaskFinish = finishUI
+					return
+				}
+				finishUI()
 			})
 		}()
 	}
+
+	var buildSelectedCommandArgs func() ([]string, string, error)
+
+	// --------------------------------------------------------
+	// Sequential Task Queue
+	// --------------------------------------------------------
+
+	queueStatusLabel = widget.NewLabel("Queue is empty")
+	queueList = widget.NewList(
+		func() int { return len(queueItems) },
+		func() fyne.CanvasObject {
+			title := widget.NewLabelWithStyle("Task", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+			urlLabel := widget.NewLabel("URL: -")
+			detailsLabel := widget.NewLabel("Output Dir: -    Output Name: -")
+			statsLabel := widget.NewLabel("Progress: —    Speed: —    ETA: —    Size: —")
+			track := canvas.NewRectangle(color.NRGBA{R: 54, G: 62, B: 76, A: 255})
+			fill := canvas.NewRectangle(theme.PrimaryColor())
+			barBox := container.New(&queueProgressBarLayout{height: 4}, track, fill)
+			return container.NewVBox(title, urlLabel, detailsLabel, statsLabel, barBox)
+		},
+		func(id widget.ListItemID, obj fyne.CanvasObject) {
+			row := obj.(*fyne.Container)
+			titleLabel := row.Objects[0].(*widget.Label)
+			urlLabel := row.Objects[1].(*widget.Label)
+			detailsLabel := row.Objects[2].(*widget.Label)
+			statsLabel := row.Objects[3].(*widget.Label)
+			// The slim progress track is a custom two-rectangle container.
+			barBox := row.Objects[4].(*fyne.Container)
+			barLayout := barBox.Layout.(*queueProgressBarLayout)
+			item := queueItems[id]
+			prefix := ""
+			switch {
+			case queueRunning && queueAwaitingConfirm && int(id) == queueIndex:
+				prefix = "⚠  "
+			case queueRunning && queueTaskActive && int(id) == queueIndex:
+				prefix = "▶  "
+			case item.status == "completed":
+				prefix = "✓  "
+			case item.status == "failed":
+				prefix = "✗  "
+			case item.status == "skipped":
+				prefix = "↷  "
+			default:
+				prefix = fmt.Sprintf("%d. ", int(id)+1)
+			}
+			titleLabel.SetText(prefix + item.title)
+			urlValue := queueArgValue(item.args, "-u")
+			if urlValue == "" {
+				urlValue = "Not applicable"
+			}
+			urlLabel.SetText("URL: " + queueShortText(urlValue, 105))
+			outDir := queueArgValue(item.args, "-d")
+			if outDir == "" {
+				outDir = "Default"
+			}
+			outName := queueArgValue(item.args, "-t")
+			if outName == "" {
+				outName = "Auto-generated"
+			}
+			detailsLabel.SetText("Output Dir: " + queueShortText(outDir, 55) + "    Output Name: " + queueShortText(outName, 35))
+			pct := item.pctText
+			if pct == "" {
+				if item.status == "completed" {
+					pct = "100%"
+				} else {
+					pct = "—"
+				}
+			}
+			speed := item.speedText
+			if speed == "" {
+				speed = "—"
+			}
+			eta := item.etaText
+			if eta == "" {
+				eta = "—"
+			}
+			size := item.sizeText
+			if size == "" {
+				size = "—"
+			}
+			file := item.fileName
+			if file == "" {
+				file = "—"
+			}
+			statsLabel.SetText("Progress: " + pct + "    Speed: " + speed + "    ETA: " + eta + "    Size: " + size + "    File: " + queueShortText(file, 45))
+			barLayout.value = item.percent
+			if item.status == "completed" {
+				barLayout.value = 1
+			}
+			barBox.Refresh()
+		},
+	)
+	queueList.OnSelected = func(id widget.ListItemID) { queueSelected = int(id) }
+	queueScroll := container.NewVScroll(queueList)
+	// The Queue page must fit compact laptop windows (1366x768). Keep the
+	// task list useful but do not let its old 360px minimum squeeze the monitor.
+	queueScroll.SetMinSize(fyne.NewSize(0, 105))
+
+	refreshQueue := func() {
+		queueList.Refresh()
+		if queueRunning && queueAwaitingConfirm {
+			queueStatusLabel.SetText(fmt.Sprintf("Confirmation required · %d / %d", queueIndex+1, len(queueItems)))
+		} else if queueRunning && queuePaused {
+			queueStatusLabel.SetText(fmt.Sprintf("Queue paused · %d / %d", queueIndex+1, len(queueItems)))
+		} else if queueRunning {
+			queueStatusLabel.SetText(fmt.Sprintf("Queue running · %d / %d", queueIndex+1, len(queueItems)))
+		} else if len(queueItems) == 0 {
+			queueStatusLabel.SetText("Queue is empty")
+		} else {
+			queueStatusLabel.SetText(fmt.Sprintf("%d task(s) queued", len(queueItems)))
+		}
+		if queueNavBtn != nil {
+			if len(queueItems) == 0 {
+				queueNavBtn.SetText("Queue")
+			} else {
+				queueNavBtn.SetText(fmt.Sprintf("Queue (%d)", len(queueItems)))
+			}
+		}
+		if queueRunning {
+			queueStartBtn.Disable()
+		} else if len(queueItems) > 0 {
+			queueStartBtn.Enable()
+		} else {
+			queueStartBtn.Disable()
+		}
+		if queueRunning && !queueAwaitingConfirm && !queueStopRequested {
+			queuePauseBtn.Enable()
+			if queuePaused {
+				queuePauseBtn.SetText("Resume Queue")
+				queuePauseBtn.SetIcon(svgIconResource("queue_resume.svg", queuePlaySVG, isDarkTheme))
+			} else {
+				queuePauseBtn.SetText("Pause Queue")
+				queuePauseBtn.SetIcon(svgIconResource("queue_pause.svg", queuePauseSVG, isDarkTheme))
+			}
+		} else {
+			queuePauseBtn.Disable()
+			queuePauseBtn.SetText("Pause Queue")
+		}
+		if queueStopBtn != nil {
+			if queueRunning && !queueAwaitingConfirm {
+				queueStopBtn.Enable()
+			} else {
+				queueStopBtn.Disable()
+			}
+		}
+	}
+
+	containsArg := func(args []string, value string) bool {
+		for _, arg := range args {
+			if arg == value {
+				return true
+			}
+		}
+		return false
+	}
+
+	var startNextQueueTask func()
+	queueHasNonInfoTasks := func() bool {
+		for _, item := range queueItems {
+			if item.title != "Info (info)" {
+				return true
+			}
+		}
+		return false
+	}
+
+	finishQueueStop := func(currentTaskAttempted bool) {
+		keepFrom := queueIndex
+		if currentTaskAttempted {
+			keepFrom++
+		}
+		if keepFrom < 0 {
+			keepFrom = 0
+		}
+		if keepFrom < len(queueItems) {
+			queueItems = append([]queuedTask(nil), queueItems[keepFrom:]...)
+		} else {
+			queueItems = nil
+		}
+		queueIndex = 0
+		queueSelected = -1
+		queueRunning = false
+		queuePaused = false
+		queueStopRequested = false
+		queueTaskActive = false
+		queueAwaitingConfirm = false
+		queueMode = false
+		queueTaskDone = nil
+		queueHasAfter = queueHasNonInfoTasks()
+		refreshQueue()
+		queueStatusLabel.SetText("Queue stopped; remaining tasks kept")
+	}
+
+	queueTaskDone = func(status string) {
+		// This callback is invoked only by a process started with a queuedSnapshot.
+		// queueMode is mutable UI state and may already have changed by the time
+		// the process exits. Use the active-task state to reject stale/duplicate
+		// callbacks without accidentally blocking the next queue item.
+		if !queueRunning || !queueTaskActive {
+			return
+		}
+		queueTaskActive = false
+		if queueStopRequested {
+			// The active task has now exited. Discard that attempted item but
+			// retain every task that had not started so the queue can resume.
+			finishQueueStop(true)
+			return
+		}
+		if queueIndex >= 0 && queueIndex < len(queueItems) {
+			if status == "finished" {
+				queueItems[queueIndex].status = "completed"
+				queueItems[queueIndex].percent = 1
+				queueItems[queueIndex].pctText = "100%"
+			} else {
+				queueItems[queueIndex].status = "failed"
+			}
+		}
+		if status != "finished" {
+			queueHadFailure = true
+			queueStatusLabel.SetText("Task failed — waiting for your decision")
+			var failureDialog dialog.Dialog
+			continueBtn := widget.NewButton("Continue Queue", func() {
+				if failureDialog != nil {
+					failureDialog.Hide()
+				}
+				queueIndex++
+				refreshQueue()
+				startNextQueueTask()
+			})
+			stopBtn := widget.NewButton("Stop Queue", func() {
+				if failureDialog != nil {
+					failureDialog.Hide()
+				}
+				// Keep only tasks that have not been attempted so Start Queue
+				// cannot accidentally repeat already completed/failed work.
+				if queueIndex+1 < len(queueItems) {
+					queueItems = append([]queuedTask(nil), queueItems[queueIndex+1:]...)
+				} else {
+					queueItems = nil
+				}
+				queueIndex = 0
+				queueRunning = false
+				queuePaused = false
+				queueStopRequested = false
+				queueTaskActive = false
+				queueMode = false
+				queueTaskDone = nil
+				queueHasAfter = queueHasNonInfoTasks()
+				queueStatusLabel.SetText("Queue stopped; remaining tasks kept")
+				refreshQueue()
+			})
+			stopBtn.Importance = widget.DangerImportance
+			failureDialog = dialog.NewCustomWithoutButtons("Task Failed", container.NewVBox(
+				widget.NewLabel("The current task did not finish successfully. What would you like to do?"),
+				container.NewGridWithColumns(2, continueBtn, stopBtn),
+			), w)
+			failureDialog.Resize(fyne.NewSize(440, 150))
+			failureDialog.Show()
+			return
+		}
+		queueIndex++
+		refreshQueue()
+		startNextQueueTask()
+	}
+
+	startNextQueueTask = func() {
+		if !queueRunning || queuePaused || queueTaskActive || queueAwaitingConfirm {
+			refreshQueue()
+			return
+		}
+		if queueIndex >= len(queueItems) {
+			queueRunning = false
+			queueStopRequested = false
+			queueMode = false
+			queueTaskDone = nil
+			queuePaused = false
+			queueAwaitingConfirm = false
+			queueHasAfter = queueHasNonInfoTasks()
+			refreshQueue()
+			completedCount := 0
+			failedCount := 0
+			skippedCount := 0
+			for _, queued := range queueItems {
+				switch queued.status {
+				case "completed":
+					completedCount++
+				case "failed":
+					failedCount++
+				case "skipped":
+					skippedCount++
+				}
+			}
+			if queueHadFailure {
+				statusLabel.SetText("Queue completed with failures or skipped tasks; After Action skipped")
+				dialog.ShowInformation("Queue Completed", "The queue finished with one or more failed or skipped tasks. After Action was skipped.", w)
+				notifyDone("tg-dlp GUI", fmt.Sprintf("Queue finished: %d completed, %d failed, %d skipped.", completedCount, failedCount, skippedCount))
+			} else {
+				statusLabel.SetText("Queue completed successfully")
+				notifyDone("tg-dlp GUI", fmt.Sprintf("Queue finished successfully: %d tasks completed.", completedCount))
+				if queueHasAfter {
+					runAfterTask(a, w, afterSelect.Selected, quitApp)
+				}
+			}
+			queueItems = nil
+			queueIndex = 0
+			queueHadFailure = false
+			queueHasAfter = false
+			refreshQueue()
+			return
+		}
+
+		item := queueItems[queueIndex]
+		args := append([]string(nil), item.args...)
+		command := ""
+		if len(args) > 0 {
+			command = args[0]
+		}
+		if command == "delete" || command == "purge" {
+			queueAwaitingConfirm = true
+			refreshQueue()
+			title := "Confirm Delete"
+			message := "Run this queued delete operation?\n\n" + platform.BuildCommandLine("tg-dlp", persist.RedactArgs(args))
+			if command == "purge" {
+				title = "Confirm Channel Purge"
+				message = "This operation may permanently delete multiple messages. Continue?\n\n" + platform.BuildCommandLine("tg-dlp", persist.RedactArgs(args))
+			}
+			d := dialog.NewConfirm(title, message, func(confirmed bool) {
+				queueAwaitingConfirm = false
+				if !queueRunning {
+					refreshQueue()
+					return
+				}
+				if !confirmed {
+					queueHadFailure = true // a deliberately skipped destructive task is not a successful queue run
+					if queueIndex >= 0 && queueIndex < len(queueItems) {
+						queueItems[queueIndex].status = "skipped"
+					}
+					queueStatusLabel.SetText("Destructive task skipped")
+					queueIndex++
+					refreshQueue()
+					startNextQueueTask()
+					return
+				}
+				if command == "purge" && !containsArg(args, "-y") {
+					args = append(args, "-y")
+				}
+				queueTaskActive = true
+				refreshQueue()
+				snapshot := item
+				startCommandExecution(args, item.title, &snapshot)
+			}, w)
+			d.SetDismissText("No, Skip Task")
+			d.SetConfirmText("Yes, Execute")
+			d.SetConfirmImportance(widget.DangerImportance)
+			d.Show()
+			return
+		}
+
+		queueMode = true
+		queueTaskActive = true
+		refreshQueue()
+		snapshot := item
+		startCommandExecution(args, item.title, &snapshot)
+	}
+
+	addQueueBtn = widget.NewButtonWithIcon("Add to Queue", theme.ContentAddIcon(), func() {
+		args, title, err := buildSelectedCommandArgs()
+		if err != nil {
+			dialog.ShowError(err, w)
+			return
+		}
+		if title == "Info (info)" {
+			dialog.ShowInformation("Fetch Info", "Info is an immediate lookup, not a background queue task. Use Fetch Info to display the result.", w)
+			return
+		}
+		formSnapshot := captureProfile()
+		targetSnapshot := strings.TrimSpace(primaryEntry.Text)
+		queueItems = append(queueItems, queuedTask{
+			title:  title,
+			args:   append([]string(nil), args...),
+			target: targetSnapshot,
+			form:   formSnapshot,
+		})
+		queueHasAfter = queueHasAfter || title != "Info (info)"
+		refreshQueue()
+		statusLabel.SetText(title + " added to queue")
+	})
+	previewBtn = widget.NewButtonWithIcon("Fetch / Preview", theme.SearchIcon(), nil)
+	previewBtn.Importance = widget.LowImportance
+	previewBtn.Hide()
+	fetchInfoBtn = widget.NewButtonWithIcon("Fetch Info", svgIconResource("action_info.svg", actInfoSVG, true), func() {
+		args, title, err := buildSelectedCommandArgs()
+		if err != nil {
+			dialog.ShowError(err, w)
+			return
+		}
+		if title != "Info (info)" {
+			dialog.ShowInformation("Fetch Info", "Select Info from Task Type to fetch information.", w)
+			return
+		}
+		mu.Lock()
+		running := cancel != nil
+		mu.Unlock()
+		if running || queueRunning {
+			dialog.ShowInformation("Task Running", "Wait for the current task or queue to finish before fetching Info.", w)
+			return
+		}
+		startCommandExecution(args, title, nil)
+	})
+	fetchInfoBtn.Importance = widget.HighImportance
+	fetchInfoBtn.Hide()
+	queueStartBtn = widget.NewButtonWithIcon("Start Queue", svgIconResource("queue_play.svg", queuePlaySVG, isDarkTheme), func() {
+		mu.Lock()
+		commandAlreadyRunning := cancel != nil
+		mu.Unlock()
+		if previewRunning.Load() {
+			dialog.ShowInformation("Preview Running", "Wait for the Telegram preview to finish before starting the queue.", w)
+			return
+		}
+		if queueRunning || len(queueItems) == 0 {
+			return
+		}
+		if commandAlreadyRunning {
+			dialog.ShowInformation("Task Still Running", "Wait for the current task to finish before starting the queue.", w)
+			return
+		}
+		queueIndex = 0
+		queueRunning = true
+		queuePaused = false
+		queueStopRequested = false
+		queueTaskActive = false
+		queueAwaitingConfirm = false
+		queueHadFailure = false
+		queueMode = true
+		startNextQueueTask()
+	})
+	queueStartBtn.Disable()
+	queuePauseBtn = widget.NewButtonWithIcon("Pause Queue", svgIconResource("queue_pause.svg", queuePauseSVG, isDarkTheme), func() {
+		if !queueRunning {
+			return
+		}
+		queuePaused = !queuePaused
+		refreshQueue()
+		if !queuePaused && !queueTaskActive {
+			startNextQueueTask()
+		}
+	})
+	queuePauseBtn.Disable()
+	queueStopBtn = widget.NewButtonWithIcon("Stop Queue", svgIconResource("queue_stop.svg", queueSquareSVG, isDarkTheme), func() {
+		if !queueRunning || queueAwaitingConfirm {
+			return
+		}
+		queueStopRequested = true
+		queuePaused = false
+
+		mu.Lock()
+		cFunc := cancel
+		kFunc := killNow
+		if cFunc != nil && !stopping.Load() {
+			stopping.Store(true)
+		}
+		mu.Unlock()
+
+		if cFunc == nil {
+			// No process is active (for example, between queue items).
+			finishQueueStop(false)
+			return
+		}
+
+		refreshQueue()
+		queueStatusLabel.SetText("Stopping current task...")
+		cFunc()
+		if kFunc != nil {
+			go kFunc()
+		}
+	})
+	queueStopBtn.Importance = widget.DangerImportance
+	queueStopBtn.Disable()
+	queueRemoveBtn = widget.NewButtonWithIcon("Remove Selected", svgIconResource("queue_remove.svg", queueRemoveSVG, isDarkTheme), func() {
+		if queueRunning || queueSelected < 0 || queueSelected >= len(queueItems) {
+			return
+		}
+		queueItems = append(queueItems[:queueSelected], queueItems[queueSelected+1:]...)
+		queueSelected = -1
+		queueHasAfter = queueHasNonInfoTasks()
+		refreshQueue()
+	})
+	queueClearBtn = widget.NewButtonWithIcon("Clear Queue", svgIconResource("queue_clear.svg", queueClearSVG, isDarkTheme), func() {
+		if queueRunning {
+			return
+		}
+		queueItems = nil
+		queueIndex = 0
+		queueSelected = -1
+		queueAwaitingConfirm = false
+		queueHasAfter = false
+		refreshQueue()
+	})
+	queueHeader := container.NewHBox(
+		widget.NewLabelWithStyle("Task Queue", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		layout.NewSpacer(),
+		queueStatusLabel,
+	)
+	queueAfterAction := container.NewHBox(
+		widget.NewLabelWithStyle("After:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		afterSelect,
+	)
+	// Queue task progress is displayed inside each queue card. The monitor
+	// below is reserved for the live log, giving the queue list more room.
+	queueMonitor := container.NewBorder(
+		widget.NewLabelWithStyle("Live Log", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		container.NewHBox(layout.NewSpacer(), clearLogBtn),
+		nil, nil,
+		logBox,
+	)
+	queueMonitorSplit := container.NewVSplit(queueScroll, queueMonitor)
+	queueMonitorSplit.SetOffset(0.32)
+	queueFooter := container.NewHBox(
+		queueAfterAction,
+		layout.NewSpacer(),
+		queueStartBtn, queuePauseBtn, queueStopBtn, queueRemoveBtn, queueClearBtn,
+	)
+	queuePanel := container.NewBorder(
+		queueHeader,
+		queueFooter,
+		nil, nil,
+		queueMonitorSplit,
+	)
 
 	// --------------------------------------------------------
 	// Build Arguments from Current Form State
 	// --------------------------------------------------------
 
-	buildSelectedCommandArgs := func() ([]string, string, error) {
+	buildSelectedCommandArgs = func() ([]string, string, error) {
 		sel := commandSelect.Selected
 		pVal := strings.TrimSpace(primaryEntry.Text)
 		sVal := strings.TrimSpace(secondaryEntry.Text)
@@ -1576,6 +2330,264 @@ func Run() {
 	}
 
 	// --------------------------------------------------------
+	// Telegram Fetch / Preview (read-only dry-run)
+	// --------------------------------------------------------
+
+	showTelegramPreview := func(sourceURL, infoOutput, dryRunOutput string, items []tgdlp.PreviewItem, baseArgs []string) {
+		var previewDialog *dialog.CustomDialog
+		var selectedCountLabel *widget.Label
+		var addSelectedBtn *widget.Button
+		updateSelectionCount := func() {
+			count := 0
+			for _, item := range items {
+				if item.Selected {
+					count++
+				}
+			}
+			if selectedCountLabel != nil {
+				selectedCountLabel.SetText(fmt.Sprintf("%d / %d selected", count, len(items)))
+			}
+			if addSelectedBtn != nil {
+				if count == 0 {
+					addSelectedBtn.Disable()
+				} else {
+					addSelectedBtn.Enable()
+				}
+			}
+		}
+
+		infoLabel := widget.NewLabel(infoOutput)
+		infoLabel.Wrapping = fyne.TextWrapWord
+		infoScroll := container.NewVScroll(infoLabel)
+		infoScroll.SetMinSize(fyne.NewSize(0, 105))
+
+		var body fyne.CanvasObject
+		if len(items) == 0 {
+			noItems := widget.NewLabel("No selectable media items were detected in the dry-run output. The raw output is shown below so the CLI output format can be checked.")
+			noItems.Wrapping = fyne.TextWrapWord
+			raw := widget.NewLabel(dryRunOutput)
+			raw.Wrapping = fyne.TextWrapWord
+			rawScroll := container.NewVScroll(raw)
+			body = container.NewBorder(
+				container.NewVBox(widget.NewLabelWithStyle("Channel Information", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), infoScroll, noItems),
+				nil, nil, nil, rawScroll,
+			)
+		} else {
+			visibleItems := make([]int, 0, len(items))
+			searchEntry := widget.NewEntry()
+			searchEntry.SetPlaceHolder("Search filename or message ID...")
+			mediaTypeFilter := widget.NewSelect([]string{"All Types", "Video", "Image", "Audio", "Document", "Other"}, nil)
+			mediaTypeFilter.SetSelected("All Types")
+			mediaTypeToSelect := widget.NewSelect([]string{"Video", "Image", "Audio", "Document", "Other"}, nil)
+			mediaTypeToSelect.SetSelected("Video")
+
+			matchesFilter := func(item tgdlp.PreviewItem) bool {
+				query := strings.ToLower(strings.TrimSpace(searchEntry.Text))
+				if query != "" && !strings.Contains(strings.ToLower(item.FileName), query) && !strings.Contains(strings.ToLower(item.MessageID), query) {
+					return false
+				}
+				selectedType := mediaTypeFilter.Selected
+				return selectedType == "" || selectedType == "All Types" || item.MediaType() == selectedType
+			}
+			refreshVisibleItems := func() {
+				visibleItems = visibleItems[:0]
+				for i, item := range items {
+					if matchesFilter(item) {
+						visibleItems = append(visibleItems, i)
+					}
+				}
+			}
+			refreshVisibleItems()
+			mediaList := widget.NewList(
+				func() int { return len(visibleItems) },
+				func() fyne.CanvasObject { return widget.NewCheck("Media item", nil) },
+				func(id widget.ListItemID, obj fyne.CanvasObject) {
+					check := obj.(*widget.Check)
+					if int(id) >= len(visibleItems) {
+						return
+					}
+					itemIndex := visibleItems[int(id)]
+					item := items[itemIndex]
+					icon := map[string]string{"Video": "🎬", "Image": "🖼", "Audio": "🎵", "Document": "📄", "Other": "📦"}[item.MediaType()]
+					label := fmt.Sprintf("%s  %s  ·  Message %s", icon, item.FileName, item.MessageID)
+					if item.Size != "" {
+						label += "  ·  " + item.Size
+					}
+					check.Text = label
+					check.SetChecked(item.Selected)
+					check.OnChanged = func(checked bool) {
+						items[itemIndex].Selected = checked
+						updateSelectionCount()
+					}
+				},
+			)
+			refreshList := func() {
+				refreshVisibleItems()
+				mediaList.Refresh()
+				updateSelectionCount()
+			}
+			searchEntry.OnChanged = func(string) { refreshList() }
+			mediaTypeFilter.OnChanged = func(string) { refreshList() }
+			mediaScroll := container.NewVScroll(mediaList)
+			mediaScroll.SetMinSize(fyne.NewSize(0, 180))
+
+			selectedCountLabel = widget.NewLabel("")
+			selectAllBtn := widget.NewButton("Select Visible", func() {
+				for _, i := range visibleItems {
+					items[i].Selected = true
+				}
+				mediaList.Refresh()
+				updateSelectionCount()
+			})
+			selectNoneBtn := widget.NewButton("Clear Visible", func() {
+				for _, i := range visibleItems {
+					items[i].Selected = false
+				}
+				mediaList.Refresh()
+				updateSelectionCount()
+			})
+			selectTypeBtn := widget.NewButton("Select Type", func() {
+				if mediaTypeToSelect.Selected == "" {
+					return
+				}
+				for i := range items {
+					if items[i].MediaType() == mediaTypeToSelect.Selected {
+						items[i].Selected = true
+					}
+				}
+				mediaList.Refresh()
+				updateSelectionCount()
+			})
+			addSelectedBtn = widget.NewButtonWithIcon("Add Selected to Queue", theme.ContentAddIcon(), func() {
+				var urls []string
+				for _, item := range items {
+					if item.Selected {
+						urls = append(urls, item.URL)
+					}
+				}
+				if len(urls) == 0 {
+					return
+				}
+				selectedArgs := tgdlp.ReplaceDownloadURLs(baseArgs, urls)
+				formSnapshot := captureProfile()
+				queueItems = append(queueItems, queuedTask{
+					title:  "Download (dl)",
+					args:   selectedArgs,
+					target: sourceURL,
+					form:   formSnapshot,
+				})
+				queueHasAfter = true
+				refreshQueue()
+				statusLabel.SetText(fmt.Sprintf("%d selected media item(s) added to queue", len(urls)))
+				if previewDialog != nil {
+					previewDialog.Hide()
+				}
+			})
+			addSelectedBtn.Importance = widget.HighImportance
+			body = container.NewBorder(
+				container.NewVBox(
+					widget.NewLabelWithStyle("Channel Information", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+					infoScroll,
+					widget.NewLabelWithStyle("Media Items", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+					container.NewBorder(nil, nil, nil, nil, searchEntry),
+					container.NewHBox(widget.NewLabel("Filter:"), mediaTypeFilter, layout.NewSpacer(), selectedCountLabel),
+				),
+				container.NewVBox(
+					container.NewHBox(selectAllBtn, selectNoneBtn),
+					container.NewHBox(widget.NewLabel("Select by type:"), mediaTypeToSelect, selectTypeBtn, layout.NewSpacer(), addSelectedBtn),
+				),
+				nil, nil,
+				mediaScroll,
+			)
+			updateSelectionCount()
+		}
+
+		previewDialog = dialog.NewCustom("Telegram Fetch / Preview", "Close", body, w)
+		// Keep the preview compact; its scrollable sections handle longer output.
+		previewDialog.Resize(fyne.NewSize(680, 500))
+		previewDialog.Show()
+	}
+
+	runFetchPreview := func() {
+		args, title, err := buildSelectedCommandArgs()
+		if err != nil {
+			dialog.ShowError(err, w)
+			return
+		}
+		if title != "Download (dl)" {
+			dialog.ShowInformation("Fetch / Preview", "Select Download from Task Type to preview Telegram media.", w)
+			return
+		}
+		mu.Lock()
+		busy := cancel != nil
+		mu.Unlock()
+		if busy || queueRunning || previewRunning.Load() {
+			dialog.ShowInformation("Task Running", "Wait for the current task, queue, or preview to finish before starting another preview.", w)
+			return
+		}
+		if !loginAvailable() {
+			dialog.ShowInformation("Telegram Login Required", "Sign in from Settings > Manage Accounts before fetching a Telegram preview.", w)
+			return
+		}
+
+		sourceURL := strings.TrimSpace(primaryEntry.Text)
+		if _, linkErr := tgdlp.MessageURLForID(sourceURL, "1"); linkErr != nil {
+			dialog.ShowError(fmt.Errorf("Fetch / Preview needs a public channel URL or a private t.me/c/... URL: %w", linkErr), w)
+			return
+		}
+		previewArgs := tgdlp.BuildPreviewArgs(args)
+		exePath, err := tgdlp.ResolvePath()
+		if err != nil {
+			dialog.ShowError(err, w)
+			return
+		}
+		if !previewRunning.CompareAndSwap(false, true) {
+			return
+		}
+		statusLabel.SetText("Fetching Telegram information and media preview...")
+		previewBtn.Disable()
+		go func() {
+			infoArgs := []string{"info", "-u", sourceURL}
+			for i := 1; i < len(previewArgs); i++ {
+				switch previewArgs[i] {
+				case "--proxy":
+					if i+1 < len(previewArgs) {
+						infoArgs = append(infoArgs, "--proxy", previewArgs[i+1])
+						i++
+					}
+				case "--no-proxy", "--skip-flood", "--debug":
+					infoArgs = append(infoArgs, previewArgs[i])
+				}
+			}
+			infoOutput, infoErr := captureCommandOutput(exePath, infoArgs)
+			dryRunOutput, dryRunErr := captureCommandOutput(exePath, previewArgs)
+			items := tgdlp.ParsePreviewItems(dryRunOutput, sourceURL)
+			fyne.Do(func() {
+				previewRunning.Store(false)
+				previewBtn.Enable()
+				if dryRunErr != nil {
+					statusLabel.SetText("Preview failed")
+					message := strings.TrimSpace(dryRunOutput)
+					if message == "" {
+						message = dryRunErr.Error()
+					}
+					dialog.ShowError(fmt.Errorf("unable to fetch media preview: %w\n%s", dryRunErr, message), w)
+					return
+				}
+				if infoErr != nil {
+					infoOutput = "Channel information could not be fetched: " + infoErr.Error() + "\n\n" + infoOutput
+				}
+				if strings.TrimSpace(infoOutput) == "" {
+					infoOutput = "No channel information was returned by tg-dlp info."
+				}
+				statusLabel.SetText(fmt.Sprintf("Preview ready · %d media item(s)", len(items)))
+				showTelegramPreview(sourceURL, infoOutput, dryRunOutput, items, args)
+			})
+		}()
+	}
+	previewBtn.OnTapped = runFetchPreview
+
+	// --------------------------------------------------------
 	// Action Button Click Handler
 	// --------------------------------------------------------
 
@@ -1629,7 +2641,7 @@ func Run() {
 						return
 					}
 					purgeArgs := append(args, "-y")
-					startCommandExecution(purgeArgs, taskName)
+					startCommandExecution(purgeArgs, taskName, nil)
 				},
 				w,
 			)
@@ -1644,14 +2656,14 @@ func Run() {
 					if !confirmed {
 						return
 					}
-					startCommandExecution(args, taskName)
+					startCommandExecution(args, taskName, nil)
 				},
 				w,
 			)
 			return
 		}
 
-		startCommandExecution(args, taskName)
+		startCommandExecution(args, taskName, nil)
 	})
 	actionBtn.Importance = widget.LowImportance
 
@@ -1685,7 +2697,7 @@ func Run() {
 			applyBtnColor(currentText, !actionBtn.Disabled())
 		})
 	})
-	actionView = container.NewStack(btnBg, labelCentered, actionBtn, hoverOverlay)
+	_ = container.NewStack(btnBg, labelCentered, actionBtn, hoverOverlay)
 
 	// --------------------------------------------------------
 	// Settings & Accounts Dialog
@@ -1743,24 +2755,31 @@ func Run() {
 			themeSel.SetSelected("Light")
 		}
 
-		// ---- Accounts ----
+		// Keep the account-management destination reusable so startup can
+		// open Settings first and then take the user directly to Manage Accounts.
+		openManageAccountsDialog = func() {
+			showAccountsDialog(
+				w,
+				func() []string { // proxy flags for the QR login
+					if p := strings.TrimSpace(proxyEntry.Text); p != "" {
+						return []string{"--proxy", p}
+					}
+					if noProxyCheck.Checked {
+						return []string{"--no-proxy"}
+					}
+					return nil
+				},
+				func() { refreshAccountStatus(false) }, // account changed -> re-check whoami
+			)
+		}
+
 		accountsBtn := widget.NewButtonWithIcon(
 			"Manage Accounts",
 			svgIconResource("set_accounts.svg", accountsSVG, isDarkTheme),
 			func() {
-				showAccountsDialog(
-					w,
-					func() []string { // proxy flags for the QR login
-						if p := strings.TrimSpace(proxyEntry.Text); p != "" {
-							return []string{"--proxy", p}
-						}
-						if noProxyCheck.Checked {
-							return []string{"--no-proxy"}
-						}
-						return nil
-					},
-					func() { refreshAccountStatus(false) }, // account changed -> re-check whoami
-				)
+				if openManageAccountsDialog != nil {
+					openManageAccountsDialog()
+				}
 			},
 		)
 
@@ -1782,7 +2801,7 @@ func Run() {
 			func() {
 				dialog.ShowConfirm("Clear Session Cache", "Clear ONLY the cached session password?", func(ok bool) {
 					if ok {
-						startCommandExecution([]string{"clear-cache"}, "Clear Cache")
+						startCommandExecution([]string{"clear-cache"}, "Clear Cache", nil)
 					}
 				}, w)
 			},
@@ -1794,7 +2813,7 @@ func Run() {
 			func() {
 				dialog.ShowConfirm("Logout", "Clear the cached session password and logout?", func(ok bool) {
 					if ok {
-						startCommandExecution([]string{"logout"}, "Logout")
+						startCommandExecution([]string{"logout"}, "Logout", nil)
 					}
 				}, w)
 			},
@@ -1888,61 +2907,34 @@ func Run() {
 	// Layout Construction
 	// --------------------------------------------------------
 
+	// Main is the task configuration workspace. Omit the redundant Task Builder
+	// title/description to preserve vertical space on 1366x768 laptop displays.
+
 	commandSelectBox := container.NewGridWrap(
-		fyne.NewSize(175, commandSelect.MinSize().Height),
+		fyne.NewSize(240, commandSelect.MinSize().Height),
 		commandSelect,
 	)
-
-	topActionsBar := container.NewHBox(
-		widget.NewLabelWithStyle("Command:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+	commandSection := container.NewVBox(
+		widget.NewLabelWithStyle("Task Type", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		commandSelectBox,
-		layout.NewSpacer(),
-		topRightActions,
 	)
 
-	topGrid := container.NewGridWithColumns(
+	fieldGrid := container.NewGridWithColumns(
 		2,
-		container.NewVBox(
-			primaryFieldLabel,
-			makeClearableEntry(primaryEntry),
-		),
-		container.NewVBox(
-			secondaryFieldLabel,
-			container.NewBorder(nil, nil, nil, browseOutBtn, makeClearableEntry(secondaryEntry)),
-		),
-		container.NewVBox(
-			tertiaryLabel,
-			makeClearableEntry(tertiaryEntry),
-		),
+		container.NewVBox(primaryFieldLabel, makeClearableEntry(primaryEntry)),
+		container.NewVBox(secondaryFieldLabel, container.NewBorder(nil, nil, nil, browseOutBtn, makeClearableEntry(secondaryEntry))),
+		container.NewVBox(tertiaryLabel, makeClearableEntry(tertiaryEntry)),
 		container.NewVBox(
 			container.New(&equalHBoxLayout{gap: theme.Padding()}, quaternaryLabel, templateLabel),
 			container.New(&equalHBoxLayout{gap: theme.Padding()}, makeClearableEntry(quaternaryEntry), templateBox),
 		),
-		container.NewVBox(
-			concurrencyLabel,
-			makeClearableEntry(concurrencyEntry),
-		),
-		container.NewVBox(
-			widget.NewLabel("Proxy (--proxy):"),
-			makeClearableEntry(proxyEntry),
-		),
-		container.NewVBox(
-			widget.NewLabel("Extra Args:"),
-			makeClearableEntry(customArgEntry),
-		),
-		container.NewVBox(
-			layout.NewSpacer(),
-			container.NewHBox(
-				layout.NewSpacer(),
-				container.NewVBox(widget.NewLabel("After task actions:"), afterSelect),
-				container.NewVBox(layout.NewSpacer(), actionView),
-			),
-			layout.NewSpacer(),
-		),
+		container.NewVBox(concurrencyLabel, makeClearableEntry(concurrencyEntry)),
+		container.NewVBox(widget.NewLabel("Proxy (--proxy):"), makeClearableEntry(proxyEntry)),
+		container.NewVBox(widget.NewLabel("Extra Args:"), makeClearableEntry(customArgEntry)),
 	)
 
 	globalFlagsRow := container.NewHBox(
-		widget.NewLabel("Global:"),
+		widget.NewLabelWithStyle("Global Options:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		noProxyCheck,
 		skipFloodCheck,
 		debugCheck,
@@ -1956,31 +2948,28 @@ func Run() {
 		globalFlagsRow,
 	)
 
-	statsRow := container.NewHBox(
-		pctLabel,
-		widget.NewSeparator(),
-		speedLabel,
-		widget.NewSeparator(),
-		etaLabel,
-		widget.NewSeparator(),
-		sizeLabel,
-		widget.NewSeparator(),
-		fileLabel,
-	)
+	addQueueBtn.Importance = widget.HighImportance
+	mainActionArea = container.NewHBox(layout.NewSpacer(), previewBtn, addQueueBtn, fetchInfoBtn)
 
-	progressSection := container.NewVBox(
-		statsRow,
-		progressBar,
-		infiniteBar,
-	)
-
-	form := newCompactVBox(
+	builderContent := newCompactVBox(
 		4,
-		topActionsBar,
-		topGrid,
+		commandSection,
+		fieldGrid,
 		commandOptionsStack,
-		progressSection,
 	)
+	// Reserve a dedicated right-side gutter inside the scroll content. Fyne's
+	// vertical scrollbar can overlay its viewport, so this keeps Browse and
+	// Add to Queue clear of the scrollbar at every window size.
+	builderScroll := container.NewVScroll(container.New(&rightInsetLayout{width: 18}, builderContent))
+
+	// Keep the primary action visible even when the form is taller than the
+	// available viewport. Only the form scrolls; Add to Queue stays in a fixed
+	// footer so it cannot disappear below the fold on compact laptop displays.
+	mainFooter := container.NewVBox(
+		widget.NewSeparator(),
+		container.NewPadded(mainActionArea),
+	)
+	mainPage := container.NewBorder(nil, mainFooter, nil, nil, builderScroll)
 
 	historyBtn := widget.NewButtonWithIcon("History", theme.HistoryIcon(), func() {
 		showHistoryWindow(a, historyDB, loadFromHistory)
@@ -1989,18 +2978,57 @@ func Run() {
 
 	statusBar := container.NewVBox(
 		widget.NewSeparator(),
-		container.NewBorder(nil, nil, statusLabel, container.NewHBox(historyBtn, clearLogBtn)),
+		container.NewBorder(nil, nil, statusLabel, container.NewHBox(compactProgressLabel, widget.NewSeparator(), historyBtn)),
 	)
 
-	w.SetContent(
-		container.NewBorder(
-			form,
-			statusBar,
-			nil,
-			nil,
-			logBox,
-		),
+	queuePage := queuePanel
+	// Put page navigation and global quick actions on one fixed horizontal row.
+	// This removes the old title row and saves vertical space on 1366x768 screens.
+	mainNavBtn = widget.NewButtonWithIcon("Home", activeIcons().home, nil)
+	queueNavBtn = widget.NewButtonWithIcon("Queue", activeIcons().queue, nil)
+	mainPageStack = container.NewStack(mainPage)
+
+	showMainPage := func() {
+		mainPageStack.Objects = []fyne.CanvasObject{mainPage}
+		mainPageStack.Refresh()
+		mainNavBtn.SetIcon(activeIcons().home)
+		queueNavBtn.SetIcon(activeIcons().queue)
+		mainNavBtn.Importance = widget.HighImportance
+		queueNavBtn.Importance = widget.LowImportance
+		mainNavBtn.Refresh()
+		queueNavBtn.Refresh()
+	}
+	showQueuePage := func() {
+		mainPageStack.Objects = []fyne.CanvasObject{queuePage}
+		mainPageStack.Refresh()
+		mainNavBtn.SetIcon(activeIcons().home)
+		queueNavBtn.SetIcon(activeIcons().queue)
+		mainNavBtn.Importance = widget.LowImportance
+		queueNavBtn.Importance = widget.HighImportance
+		mainNavBtn.Refresh()
+		queueNavBtn.Refresh()
+	}
+	mainNavBtn.OnTapped = showMainPage
+	queueNavBtn.OnTapped = showQueuePage
+	mainNavBtn.Importance = widget.HighImportance
+	queueNavBtn.Importance = widget.LowImportance
+
+	navigationButtons := container.NewHBox(
+		mainNavBtn,
+		queueNavBtn,
 	)
+	// Place quick actions in the Border's right slot rather than an HBox
+	// following the navigation buttons. This reliably right-aligns them.
+	globalNavigationBar := container.NewBorder(
+		nil,
+		widget.NewSeparator(),
+		navigationButtons,
+		topRightActions,
+		nil,
+	)
+
+	// Only page content scrolls; navigation/actions and status stay fixed.
+	w.SetContent(container.NewBorder(globalNavigationBar, statusBar, nil, nil, mainPageStack))
 
 	// Initialize UI mode & disabled action button until account check completes
 	syncCommandUI("Download (dl)")
@@ -2063,6 +3091,11 @@ func Run() {
 				statusLabel.SetText("No Telegram account. Settings > Manage Accounts > Add Account")
 				setActionState(getActionLabel(commandSelect.Selected, false), false)
 				openSettingsAndAccountsDialog()
+				// Show the Manage Accounts dialog on top of Settings so users
+				// land directly at Settings > Manage Accounts when no account is active.
+				if openManageAccountsDialog != nil {
+					openManageAccountsDialog()
+				}
 			} else {
 				statusLabel.SetText("Ready")
 				setActionState(getActionLabel(commandSelect.Selected, false), true)
@@ -2134,6 +3167,9 @@ func Run() {
 	}()
 
 	quitApp = func() {
+		if !quitting.CompareAndSwap(false, true) {
+			return
+		}
 		backgroundStopOnce.Do(func() { close(backgroundStop) })
 		<-configSaveDone
 		_ = persist.SaveConfig(snapshotConfig())
@@ -2147,7 +3183,62 @@ func Run() {
 		}
 		w.Close()
 	}
-	w.SetCloseIntercept(quitApp)
+
+	// Intercept the title-bar X. If a task is active, ask before cancelling it.
+	w.SetCloseIntercept(func() {
+		mu.Lock()
+		active := cancel != nil || queueRunning || len(queueItems) > 0
+		mu.Unlock()
+		if !active {
+			quitApp()
+			return
+		}
+		if !closePromptOpen.CompareAndSwap(false, true) {
+			return // a close confirmation is already visible
+		}
+
+		d := dialog.NewConfirm(
+			"Confirm Exit",
+			"A task or queued work is still active. Are you sure you want to exit?\n\nThe current task will be stopped, pending queue items will be discarded, and any After Action will be skipped.",
+			func(confirmed bool) {
+				closePromptOpen.Store(false)
+				if !confirmed {
+					if pendingTaskFinish != nil {
+						finish := pendingTaskFinish
+						pendingTaskFinish = nil
+						finish()
+					}
+					return
+				}
+
+				exitRequested.Store(true)
+				queueRunning = false
+				queuePaused = false
+				queueStopRequested = false
+				queueTaskActive = false
+				queueMode = false
+				queueTaskDone = nil
+				mu.Lock()
+				c := cancel
+				if c != nil {
+					stopping.Store(true)
+				}
+				mu.Unlock()
+				if c == nil {
+					quitApp() // the task finished while the confirmation was open
+					return
+				}
+				statusLabel.SetText("Stopping task before exit...")
+				setActionState("Stop Task", false)
+				c()
+			},
+			w,
+		)
+		d.SetDismissText("No")
+		d.SetConfirmText("Yes, Exit")
+		d.SetConfirmImportance(widget.DangerImportance)
+		d.Show()
+	})
 
 	w.CenterOnScreen()
 	w.ShowAndRun()

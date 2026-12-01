@@ -14,6 +14,33 @@ import (
 	"tg-dlp_GUI/internal/persist"
 )
 
+// historyOutputDir records the absolute destination used by download/export tasks.
+// tg-dlp resolves relative -d paths from the process working directory.
+func historyOutputDir(command string, args []string) string {
+	defaultDir := ""
+	switch command {
+	case "Download (dl)":
+		defaultDir = "downloads"
+	case "Export (export)":
+		defaultDir = "exports"
+	default:
+		return ""
+	}
+	outDir := defaultDir
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-d" {
+			outDir = args[i+1]
+			break
+		}
+	}
+	if !filepath.IsAbs(outDir) {
+		if abs, err := filepath.Abs(outDir); err == nil {
+			outDir = abs
+		}
+	}
+	return filepath.Clean(outDir)
+}
+
 // only one history window at a time
 var historyWin fyne.Window
 
@@ -89,6 +116,8 @@ func showHistoryWindow(a fyne.App, store *persist.HistoryStore, onLoad func(pers
 	sumLbl := widget.NewLabel("-")
 	cmdLineLbl := widget.NewLabel("-")
 	cmdLineLbl.Wrapping = fyne.TextWrapBreak
+	outputDirLbl := widget.NewLabel("-")
+	outputDirLbl.Wrapping = fyne.TextWrapBreak
 
 	detail := widget.NewForm(
 		widget.NewFormItem("Command", cmdLbl),
@@ -97,6 +126,7 @@ func showHistoryWindow(a fyne.App, store *persist.HistoryStore, onLoad func(pers
 		widget.NewFormItem("Time", timeLbl),
 		widget.NewFormItem("Result", sumLbl),
 		widget.NewFormItem("Command line", cmdLineLbl),
+		widget.NewFormItem("Output directory", outputDirLbl),
 	)
 
 	logView, setLog := newReadOnlyText()
@@ -109,6 +139,7 @@ func showHistoryWindow(a fyne.App, store *persist.HistoryStore, onLoad func(pers
 		timeLbl.SetText("-")
 		sumLbl.SetText("-")
 		cmdLineLbl.SetText("-")
+		outputDirLbl.SetText("-")
 		setLog("")
 	}
 
@@ -127,6 +158,11 @@ func showHistoryWindow(a fyne.App, store *persist.HistoryStore, onLoad func(pers
 			sumLbl.SetText(e.Summary)
 		}
 		cmdLineLbl.SetText(e.CmdLine)
+		if e.OutputDir == "" {
+			outputDirLbl.SetText("(not recorded for this task)")
+		} else {
+			outputDirLbl.SetText(e.OutputDir)
+		}
 		if e.LogFile == "" {
 			setLog("(no log file)")
 			return
@@ -220,6 +256,18 @@ func showHistoryWindow(a fyne.App, store *persist.HistoryStore, onLoad func(pers
 			hw.Clipboard().SetContent(e.CmdLine)
 		}
 	})
+	openOutputBtn := widget.NewButtonWithIcon("Open Output Dir", theme.FolderOpenIcon(), func() {
+		if e, ok := current(); ok && e.OutputDir != "" {
+			if err := openLocalPath(a, e.OutputDir); err != nil {
+				dialog.ShowError(err, hw)
+			}
+		}
+	})
+	copyOutputBtn := widget.NewButtonWithIcon("Copy path", theme.ContentCopyIcon(), func() {
+		if e, ok := current(); ok && e.OutputDir != "" {
+			hw.Clipboard().SetContent(e.OutputDir)
+		}
+	})
 	openLogBtn := widget.NewButtonWithIcon("Open log file", theme.DocumentIcon(), func() {
 		if e, ok := current(); ok && e.LogFile != "" {
 			if err := openLocalPath(a, filepath.Join(persist.LogsDir(), e.LogFile)); err != nil {
@@ -259,7 +307,7 @@ func showHistoryWindow(a fyne.App, store *persist.HistoryStore, onLoad func(pers
 	right := container.NewBorder(
 		container.NewVBox(
 			detail,
-			container.NewHBox(loadBtn, copyCmdBtn, openLogBtn, delBtn),
+			container.NewHBox(loadBtn, copyCmdBtn, openOutputBtn, copyOutputBtn, openLogBtn, delBtn),
 			widget.NewLabel("Log:"),
 		),
 		nil, nil, nil,

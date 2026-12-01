@@ -263,3 +263,9 @@ Made with 💚 by YawHackka
 - The existing minimum session-password length remains 4 characters to avoid invalidating existing sessions. A future coordinated change should raise the minimum for newly created passwords.
 - Existing task-log files are not rewritten in bulk. New log lines are redacted, and history/config records are sanitized on load/save, but old log files should be reviewed or deleted if they may contain credentials.
 - OS credential vaults protect secrets at rest, but they do not protect against malware or other processes already running as the same logged-in user.
+
+## Task Queue
+
+The main window supports a sequential task queue. Configure a command as usual and choose **Add to Queue** to save its arguments, then add more Download / Upload / Export / other supported tasks. Choose **Start Queue** to execute them one at a time. **Pause Queue** pauses after the current task finishes; **Resume Queue** continues. A selected pending task can be removed, or the queue can be cleared.
+
+When a task fails or is cancelled, the queue asks whether to **Continue Queue** or **Stop Queue**. Continuing processes the remaining tasks, but because the queue had a failure, the configured After Action is skipped. Stopping keeps tasks that have not yet been attempted so they can be started later. After Action runs once only when every task in the queue succeeds. Delete and Purge are excluded from queueing because they require individual destructive-action confirmation. The queue is currently kept in memory for the current app session; it is not persisted after the app closes.

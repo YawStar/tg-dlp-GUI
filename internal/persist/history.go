@@ -10,17 +10,18 @@ import (
 )
 
 type HistoryEntry struct {
-	ID       string       `json:"id"`
-	Command  string       `json:"command"` // e.g. "Download (dl)"
-	Target   string       `json:"target"`  // URL / path / channel typed in the first field
-	CmdLine  string       `json:"cmdline"` // passwords masked
-	Started  time.Time    `json:"started"`
-	Ended    time.Time    `json:"ended,omitempty"`
-	Status   string       `json:"status"` // running | finished | failed | cancelled | interrupted
-	ExitCode int          `json:"exit_code"`
-	Summary  string       `json:"summary,omitempty"` // e.g. "68 / 210744 files"
-	LogFile  string       `json:"log_file,omitempty"`
-	Form     *FormProfile `json:"form,omitempty"` // lets the user load the settings back
+	ID        string       `json:"id"`
+	Command   string       `json:"command"` // e.g. "Download (dl)"
+	Target    string       `json:"target"`  // URL / path / channel typed in the first field
+	CmdLine   string       `json:"cmdline"` // passwords masked
+	Started   time.Time    `json:"started"`
+	Ended     time.Time    `json:"ended,omitempty"`
+	Status    string       `json:"status"` // running | finished | failed | cancelled | interrupted
+	ExitCode  int          `json:"exit_code"`
+	Summary   string       `json:"summary,omitempty"` // e.g. "68 / 210744 files"
+	LogFile   string       `json:"log_file,omitempty"`
+	OutputDir string       `json:"output_dir,omitempty"` // absolute output directory for download/export tasks
+	Form      *FormProfile `json:"form,omitempty"`       // lets the user load the settings back
 }
 
 type HistoryStore struct {

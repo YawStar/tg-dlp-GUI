@@ -33,7 +33,7 @@ Name: "{group}\Uninstall"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\tg-dlp GUI"; Filename: "{app}\tg-dlp-gui.exe"; Tasks: desktopicon
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
 
 [Run]
 Filename: "{app}\tg-dlp-gui.exe"; Description: "Launch tg-dlp GUI"; Flags: nowait postinstall skipifsilent

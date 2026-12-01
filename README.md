@@ -64,6 +64,7 @@
 - **After-task actions:** choose **Do nothing**, **Exit App**, **Shutdown**, **Sleep** or **Reboot**. The action runs only when the task succeeded (not for `Info`).
   Shutdown and Reboot show a 30-second countdown, Sleep a 10-second one. Press **Abort** to cancel or the **… Now** button to skip the wait. The choice is saved, so check it before you leave the computer.
 - **Metadata inspection (`Info`):** message ID, date, text, file type, file size and file name, with one-click copy.
+- **Fetch / Preview:** inspect channel information, run a non-downloading `dl --dry-run` preview, select media messages and add the selected message links to the Download queue.
 - **Multi-account & sessions:** add accounts with QR login, switch the active profile, rename profiles, change the session password, see the current account (`WhoAmI`), clear the cache or log out.
 - **Settings & binary management:** switch themes, open the `tg-dlp` data folder, GUI logs or data folder, check the `tg-dlp` version and update `tg-dlp`.
 
