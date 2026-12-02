@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/color"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/theme"
@@ -38,6 +40,7 @@ type pendEntry struct {
 }
 
 type queuedTask struct {
+	id          string
 	title       string
 	args        []string
 	target      string
@@ -52,11 +55,286 @@ type queuedTask struct {
 	hasProgress bool
 }
 
+// queueStopButtonTheme keeps the Stop Queue button's foreground white while
+// delegating all other theme values to the application's active theme.
+type queueStopButtonTheme struct {
+	app fyne.App
+}
+
+func (t queueStopButtonTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+	switch name {
+	case theme.ColorNameForeground, theme.ColorNameForegroundOnError:
+		return color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	}
+	return t.app.Settings().Theme().Color(name, variant)
+}
+
+func (t queueStopButtonTheme) Font(style fyne.TextStyle) fyne.Resource {
+	return t.app.Settings().Theme().Font(style)
+}
+
+func (t queueStopButtonTheme) Icon(name fyne.ThemeIconName) fyne.Resource {
+	return t.app.Settings().Theme().Icon(name)
+}
+
+func (t queueStopButtonTheme) Size(name fyne.ThemeSizeName) float32 {
+	return t.app.Settings().Theme().Size(name)
+}
+
+// queueRemoveButton is a purpose-built circular control. Unlike widget.Button,
+// it never paints a rectangular hover or pressed background.
+type queueRemoveButton struct {
+	widget.BaseWidget
+	onTapped func()
+	disabled bool
+	hovered  bool
+}
+
+func newQueueRemoveButton(onTapped func()) *queueRemoveButton {
+	b := &queueRemoveButton{onTapped: onTapped}
+	b.ExtendBaseWidget(b)
+	return b
+}
+
+func (b *queueRemoveButton) MinSize() fyne.Size { return fyne.NewSize(28, 28) }
+
+// queueRemoveButtonOffsetLayout shifts the remove control slightly down within
+// the task header while reserving the extra height so it is not clipped.
+type queueRemoveButtonOffsetLayout struct {
+	offset float32
+}
+
+func (l *queueRemoveButtonOffsetLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	if len(objects) == 0 {
+		return fyne.NewSize(0, l.offset)
+	}
+	size := objects[0].MinSize()
+	return fyne.NewSize(size.Width, size.Height+l.offset)
+}
+
+func (l *queueRemoveButtonOffsetLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	if len(objects) == 0 {
+		return
+	}
+	child := objects[0]
+	height := size.Height - l.offset
+	if height < 0 {
+		height = 0
+	}
+	child.Resize(fyne.NewSize(size.Width, height))
+	child.Move(fyne.NewPos(0, l.offset))
+}
+
+func (b *queueRemoveButton) Tapped(_ *fyne.PointEvent) {
+	if !b.disabled && b.onTapped != nil {
+		b.onTapped()
+	}
+}
+
+func (b *queueRemoveButton) MouseIn(_ *desktop.MouseEvent) {
+	if !b.disabled {
+		b.hovered = true
+		b.Refresh()
+	}
+}
+
+func (b *queueRemoveButton) MouseMoved(_ *desktop.MouseEvent) {
+	if !b.disabled && !b.hovered {
+		b.hovered = true
+		b.Refresh()
+	}
+}
+
+func (b *queueRemoveButton) MouseOut() {
+	b.hovered = false
+	b.Refresh()
+}
+
+func (b *queueRemoveButton) Disable() {
+	b.disabled = true
+	b.hovered = false
+	b.Refresh()
+}
+
+func (b *queueRemoveButton) Enable() {
+	b.disabled = false
+	b.Refresh()
+}
+
+func (b *queueRemoveButton) CreateRenderer() fyne.WidgetRenderer {
+	circle := canvas.NewCircle(color.NRGBA{R: 220, G: 53, B: 69, A: 255})
+	label := canvas.NewText("×", color.White)
+	label.TextSize = 19
+	label.Alignment = fyne.TextAlignCenter
+	return &queueRemoveButtonRenderer{button: b, circle: circle, label: label, objects: []fyne.CanvasObject{circle, label}}
+}
+
+type queueRemoveButtonRenderer struct {
+	button  *queueRemoveButton
+	circle  *canvas.Circle
+	label   *canvas.Text
+	objects []fyne.CanvasObject
+}
+
+func (r *queueRemoveButtonRenderer) MinSize() fyne.Size           { return fyne.NewSize(28, 28) }
+func (r *queueRemoveButtonRenderer) Objects() []fyne.CanvasObject { return r.objects }
+func (r *queueRemoveButtonRenderer) Destroy()                     {}
+func (r *queueRemoveButtonRenderer) Layout(size fyne.Size) {
+	r.circle.Resize(size)
+	r.label.Resize(size)
+	r.label.Move(fyne.NewPos(0, (size.Height-r.label.MinSize().Height)/2-1))
+}
+func (r *queueRemoveButtonRenderer) Refresh() {
+	switch {
+	case r.button.disabled:
+		r.circle.FillColor = color.NRGBA{R: 105, G: 105, B: 105, A: 255}
+		r.label.Color = color.NRGBA{R: 210, G: 210, B: 210, A: 255}
+	case r.button.hovered:
+		r.circle.FillColor = color.NRGBA{R: 190, G: 35, B: 50, A: 255}
+		r.label.Color = color.White
+	default:
+		r.circle.FillColor = color.NRGBA{R: 220, G: 53, B: 69, A: 255}
+		r.label.Color = color.White
+	}
+	r.circle.Refresh()
+	r.label.Refresh()
+}
+
 // queueProgressBarLayout draws a slim, text-free progress track inside each
 // queue card. The first object is the track and the second is the filled part.
 type queueProgressBarLayout struct {
 	height float32
 	value  float64
+}
+
+// queueCardWidgets keeps the reusable Fyne objects for one virtualized list row.
+type queueCardWidgets struct {
+	background *canvas.Rectangle
+	accent     *canvas.Rectangle
+	handle     *queueDragHandle
+	dropTop    *canvas.Rectangle
+	dropBottom *canvas.Rectangle
+	title      *widget.Label
+	statusText *canvas.Text
+	statusBG   *canvas.Rectangle
+	details    *canvas.Text
+	captions   [5]*canvas.Text
+	statVals   [5]*canvas.Text
+	bar        *fyne.Container
+	barLayout  *queueProgressBarLayout
+	barFill    *canvas.Rectangle
+	remove     *queueRemoveButton
+}
+
+func queueTaskTypeTag(title string) string {
+	if start := strings.LastIndex(title, "("); start >= 0 {
+		if end := strings.Index(title[start:], ")"); end > 0 {
+			return strings.TrimSpace(title[start+1 : start+end])
+		}
+	}
+	return strings.ToLower(strings.Fields(title)[0])
+}
+
+// queueTaskDisplayTitle builds the card title: "1. https://t.me/channel/123 (dl)".
+// number is the 1-based position in the queue; the URL falls back to the saved
+// target and finally to nothing for tasks that have no URL (for example purge).
+func queueTaskDisplayTitle(number int, item queuedTask) string {
+	label := queueArgValue(item.args, "-u")
+	if label == "" {
+		label = strings.TrimSpace(item.target)
+	}
+	tag := queueTaskTypeTag(item.title)
+	if label == "" {
+		return fmt.Sprintf("%d. (%s)", number, tag)
+	}
+	return fmt.Sprintf("%d. %s (%s)", number, queueShortText(label, 110), tag)
+}
+
+// queueStatsLayout lays the stat cells of a queue card out in one row using
+// relative column weights, so the File column can be wider than the others.
+type queueStatsLayout struct {
+	weights []float32
+}
+
+func (l *queueStatsLayout) weight(i int) float32 {
+	if i < len(l.weights) && l.weights[i] > 0 {
+		return l.weights[i]
+	}
+	return 1
+}
+
+func (l *queueStatsLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	var h float32
+	for _, o := range objects {
+		if s := o.MinSize(); s.Height > h {
+			h = s.Height
+		}
+	}
+	return fyne.NewSize(0, h)
+}
+
+func (l *queueStatsLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	var total float32
+	for i := range objects {
+		total += l.weight(i)
+	}
+	if total <= 0 {
+		return
+	}
+	var x float32
+	for i, o := range objects {
+		w := size.Width * l.weight(i) / total
+		o.Move(fyne.NewPos(x, 0))
+		o.Resize(fyne.NewSize(w, size.Height))
+		x += w
+	}
+}
+
+func queueStatusPresentation(status string, active, paused bool) (string, color.NRGBA) {
+	if active && paused {
+		return "Ⅱ Paused", color.NRGBA{R: 190, G: 125, B: 35, A: 255}
+	}
+	if active {
+		return "↓ Downloading", color.NRGBA{R: 45, G: 112, B: 210, A: 255}
+	}
+	switch status {
+	case "completed":
+		return "✓ Completed", color.NRGBA{R: 35, G: 145, B: 82, A: 255}
+	case "failed":
+		return "! Failed", color.NRGBA{R: 190, G: 55, B: 60, A: 255}
+	case "skipped":
+		return "↷ Skipped", color.NRGBA{R: 115, G: 115, B: 125, A: 255}
+	case "cancelled", "interrupted":
+		return "■ Cancelled", color.NRGBA{R: 115, G: 115, B: 125, A: 255}
+	default:
+		return "◷ Waiting", color.NRGBA{R: 105, G: 112, B: 125, A: 255}
+	}
+}
+
+func queueCardBackground(status string, active, dark bool) color.NRGBA {
+	if active {
+		if dark {
+			return color.NRGBA{R: 28, G: 48, B: 72, A: 255}
+		}
+		return color.NRGBA{R: 229, G: 240, B: 255, A: 255}
+	}
+	switch status {
+	case "completed":
+		if dark {
+			return color.NRGBA{R: 29, G: 53, B: 40, A: 255}
+		}
+		return color.NRGBA{R: 231, G: 247, B: 236, A: 255}
+	case "failed":
+		if dark {
+			return color.NRGBA{R: 61, G: 37, B: 40, A: 255}
+		}
+		return color.NRGBA{R: 252, G: 235, B: 235, A: 255}
+	default:
+		if dark {
+			return color.NRGBA{R: 37, G: 39, B: 44, A: 255}
+		}
+		return color.NRGBA{R: 246, G: 247, B: 249, A: 255}
+	}
 }
 
 func (l *queueProgressBarLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
@@ -114,7 +392,14 @@ func Run() {
 	// Restore the saved window size, or use the default size on first launch.
 	// Fyne's fyne.Window interface does not provide SetMinSize.
 	if cfg.WinW >= 600 && cfg.WinH >= 360 {
-		w.Resize(fyne.NewSize(cfg.WinW, cfg.WinH))
+		width, height := cfg.WinW, cfg.WinH
+		if width < 900 {
+			width = 900
+		}
+		if height < 650 {
+			height = 650
+		}
+		w.Resize(fyne.NewSize(width, height))
 	} else {
 		w.Resize(fyne.NewSize(900, 650))
 	}
@@ -188,7 +473,7 @@ func Run() {
 	// that closure refreshes their icons when the application theme changes.
 	var mainNavBtn, queueNavBtn *widget.Button
 	var queueStartBtn, queuePauseBtn, queueStopBtn *widget.Button
-	var queueRemoveBtn, queueClearBtn *widget.Button
+	var queueClearBtn *widget.Button
 	var queuePaused bool
 
 	applyTheme := func(dark bool) {
@@ -228,10 +513,7 @@ func Run() {
 			}
 		}
 		if queueStopBtn != nil {
-			queueStopBtn.SetIcon(svgIconResource("queue_stop.svg", queueSquareSVG, isDarkTheme))
-		}
-		if queueRemoveBtn != nil {
-			queueRemoveBtn.SetIcon(svgIconResource("queue_remove.svg", queueRemoveSVG, isDarkTheme))
+			queueStopBtn.SetIcon(svgIconResource("queue_stop.svg", queueSquareSVG, true))
 		}
 		if queueClearBtn != nil {
 			queueClearBtn.SetIcon(svgIconResource("queue_clear.svg", queueClearSVG, isDarkTheme))
@@ -416,6 +698,7 @@ func Run() {
 		// Queue state is mutated on the Fyne UI thread. queueMode tells the
 		// command executor to defer After Action until the entire queue ends.
 		queueItems           []queuedTask
+		queueNextID          int
 		queueIndex           int
 		queueRunning         bool
 		queueStopRequested   bool
@@ -426,10 +709,83 @@ func Run() {
 		queueMode            bool
 		queueTaskDone        func(string)
 		queueList            *widget.List
-		queueSelected        = -1
 		queueStatusLabel     *widget.Label
 		mainPageStack        *fyne.Container
 	)
+
+	queueNextID = 1
+	newQueueTaskID := func() string {
+		id := fmt.Sprintf("#%04d", queueNextID)
+		queueNextID++
+		return id
+	}
+	observeQueueTaskID := func(id string) {
+		var number int
+		if _, err := fmt.Sscanf(strings.TrimPrefix(id, "#"), "%d", &number); err == nil && number >= queueNextID {
+			queueNextID = number + 1
+		}
+	}
+
+	// Restore the last saved queue. Tasks are deliberately restored as waiting;
+	// the user must press Start Queue to resume them.
+	if savedQueue, err := persist.LoadQueue(); err == nil {
+		for _, saved := range savedQueue {
+			form := saved.Form
+			if form.Checks != nil {
+				checks := make(map[string]bool, len(form.Checks))
+				for key, value := range form.Checks {
+					checks[key] = value
+				}
+				form.Checks = checks
+			}
+			id := saved.ID
+			if id == "" {
+				id = newQueueTaskID()
+			} else {
+				observeQueueTaskID(id)
+			}
+			queueItems = append(queueItems, queuedTask{
+				id:     id,
+				title:  saved.Title,
+				args:   append([]string(nil), saved.Args...),
+				target: saved.Target,
+				form:   form,
+				status: "waiting",
+			})
+		}
+		queueHasAfter = len(queueItems) > 0
+	}
+
+	// Persist only unfinished work. queueIndex points at the active task while
+	// a queue is running, so completed items before it are never replayed.
+	saveQueueSnapshot := func() {
+		start := queueIndex
+		if start < 0 || start > len(queueItems) {
+			start = 0
+		}
+		tasks := make([]persist.QueueTask, 0, len(queueItems)-start)
+		for _, item := range queueItems[start:] {
+			if item.status == "completed" || item.status == "skipped" {
+				continue
+			}
+			form := item.form
+			if form.Checks != nil {
+				checks := make(map[string]bool, len(form.Checks))
+				for key, value := range form.Checks {
+					checks[key] = value
+				}
+				form.Checks = checks
+			}
+			tasks = append(tasks, persist.QueueTask{
+				ID:     item.id,
+				Title:  item.title,
+				Args:   append([]string(nil), item.args...),
+				Target: item.target,
+				Form:   form,
+			})
+		}
+		_ = persist.SaveQueue(tasks)
+	}
 
 	loginAvailable := func() bool {
 		mu.Lock()
@@ -1439,7 +1795,13 @@ func Run() {
 					stopping.Store(false)
 					mu.Unlock()
 					fyne.Do(func() {
-						statusLabel.SetText("Stop failed, try again")
+						statusLabel.SetText("Stop failed — click Stop Queue again to force stop")
+						if isQueueTask && queueRunning && queueStopRequested {
+							queueStatusLabel.SetText("Stop did not finish; click Force Stop to terminate the current task")
+							if queueStopBtn != nil {
+								queueStopBtn.SetText("Force Stop")
+							}
+						}
 						setActionState("Stop Task", true)
 					})
 				case <-finished:
@@ -1625,49 +1987,246 @@ func Run() {
 	// --------------------------------------------------------
 
 	queueStatusLabel = widget.NewLabel("Queue is empty")
+	var removeQueueTask func(int)
+	removeRowIDs := make(map[*queueRemoveButton]int)
+	removeRowWidgets := make(map[*fyne.Container]*queueCardWidgets)
+	dragRowIDs := make(map[*queueDragHandle]int)
+
+	// ---- drag and drop reordering (Motrix Next style) ----
+	// The card is not moved while dragging. A cyan border marks the dragged
+	// card and a cyan line marks the drop position; the queue is reordered when
+	// the mouse button is released. All of this runs on the Fyne UI thread.
+	var (
+		queueDragActive bool
+		queueDragID     string
+		queueDragFrom   int
+		queueDragTo     int
+		queueRowPitch   float32 = 100 // distance between two card tops, measured at drag start
+		moveQueueTask   func(from, to int)
+	)
+
+	// queueMoveRange returns the first and last index a card may be dragged to.
+	// Leading completed/skipped cards stay on top, and while the queue runs the
+	// active task (and everything before it) is off limits.
+	queueMoveRange := func() (int, int) {
+		lo := 0
+		for lo < len(queueItems) && (queueItems[lo].status == "completed" || queueItems[lo].status == "skipped") {
+			lo++
+		}
+		if queueRunning {
+			if queueTaskActive && lo <= queueIndex {
+				lo = queueIndex + 1
+			} else if !queueTaskActive && lo < queueIndex {
+				lo = queueIndex
+			}
+		}
+		return lo, len(queueItems) - 1
+	}
+
+	// measureQueueRowPitch reads the real distance between two neighbouring
+	// cards from the visible rows, so it is right for any theme or font size.
+	measureQueueRowPitch := func() {
+		tops := map[int]float32{}
+		var height float32
+		for card, parts := range removeRowWidgets {
+			idx, ok := dragRowIDs[parts.handle]
+			if !ok {
+				continue
+			}
+			tops[idx] = card.Position().Y
+			if card.Size().Height > height {
+				height = card.Size().Height
+			}
+		}
+		for idx, y := range tops {
+			if next, ok := tops[idx+1]; ok && next-y > 10 {
+				queueRowPitch = next - y
+				return
+			}
+		}
+		if height > 10 {
+			queueRowPitch = height + theme.Padding()
+		}
+	}
+
+	beginQueueDrag := func(handle *queueDragHandle) bool {
+		idx, ok := dragRowIDs[handle]
+		if !ok || idx < 0 || idx >= len(queueItems) || queueStopRequested || queueAwaitingConfirm {
+			return false
+		}
+		lo, hi := queueMoveRange()
+		if idx < lo || idx > hi || !queueTaskMovable(queueItems[idx].status) {
+			return false
+		}
+		queueDragID = queueItems[idx].id
+		queueDragFrom, queueDragTo = idx, idx
+		queueDragActive = true
+		measureQueueRowPitch()
+		queueList.Refresh()
+		return true
+	}
+
+	moveQueueDrag := func(totalDY float32) {
+		if !queueDragActive || queueRowPitch <= 0 {
+			return
+		}
+		steps := int(totalDY / queueRowPitch)
+		if rem := totalDY - float32(steps)*queueRowPitch; rem >= queueRowPitch/2 {
+			steps++
+		} else if rem <= -queueRowPitch/2 {
+			steps--
+		}
+		to := queueDragFrom + steps
+		lo, hi := queueMoveRange()
+		if to < lo {
+			to = lo
+		}
+		if to > hi {
+			to = hi
+		}
+		if to != queueDragTo {
+			queueDragTo = to
+			queueList.Refresh()
+		}
+	}
+
+	finishQueueDrag := func() {
+		if !queueDragActive {
+			return
+		}
+		queueDragActive = false
+		to := queueDragTo
+		// The queue may have advanced while dragging; find the card again.
+		from := -1
+		for i := range queueItems {
+			if queueItems[i].id == queueDragID {
+				from = i
+				break
+			}
+		}
+		lo, hi := queueMoveRange()
+		if from < 0 || from < lo || !queueTaskMovable(queueItems[from].status) {
+			queueList.Refresh()
+			return
+		}
+		if to < lo {
+			to = lo
+		}
+		if to > hi {
+			to = hi
+		}
+		if from == to {
+			queueList.Refresh()
+			return
+		}
+		moveQueueTask(from, to)
+	}
 	queueList = widget.NewList(
 		func() int { return len(queueItems) },
 		func() fyne.CanvasObject {
-			title := widget.NewLabelWithStyle("Task", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-			urlLabel := widget.NewLabel("URL: -")
-			detailsLabel := widget.NewLabel("Output Dir: -    Output Name: -")
-			statsLabel := widget.NewLabel("Progress: —    Speed: —    ETA: —    Size: —")
-			track := canvas.NewRectangle(color.NRGBA{R: 54, G: 62, B: 76, A: 255})
+			background := canvas.NewRectangle(queueCardBackground("waiting", false, isDarkTheme))
+			background.CornerRadius = 8
+			background.StrokeWidth = 1
+			accent := canvas.NewRectangle(color.NRGBA{R: 105, G: 112, B: 125, A: 255})
+			accent.CornerRadius = 2
+			accent.SetMinSize(fyne.NewSize(4, 1))
+			title := widget.NewLabelWithStyle("1. https://t.me/channel/1 (dl)", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+			title.Truncation = fyne.TextTruncateEllipsis
+			statusBG := canvas.NewRectangle(color.NRGBA{R: 105, G: 112, B: 125, A: 255})
+			statusBG.CornerRadius = 11
+			statusText := canvas.NewText("◷ Waiting", color.White)
+			statusText.TextStyle = fyne.TextStyle{Bold: true}
+			statusText.Alignment = fyne.TextAlignCenter
+			statusBadge := container.NewCenter(container.NewGridWrap(fyne.NewSize(124, 24),
+				container.NewStack(statusBG, container.NewCenter(statusText))))
+			var removeBtn *queueRemoveButton
+			removeBtn = newQueueRemoveButton(func() {
+				if removeQueueTask != nil {
+					if index, ok := removeRowIDs[removeBtn]; ok {
+						removeQueueTask(index)
+					}
+				}
+			})
+			removeControl := container.New(&queueRemoveButtonOffsetLayout{offset: 6},
+				container.NewGridWrap(fyne.NewSize(28, 28), removeBtn))
+			rightGap := canvas.NewRectangle(color.NRGBA{A: 0})
+			rightGap.SetMinSize(fyne.NewSize(8, 1))
+			// The title takes all remaining width and is ellipsized, so a long
+			// URL never pushes the status badge out of the card.
+			header := container.NewBorder(nil, nil, nil,
+				container.NewHBox(statusBadge, removeControl, rightGap), title)
+			detailsText := canvas.NewText("Output: -", color.NRGBA{R: 165, G: 170, B: 180, A: 255})
+			detailsText.TextSize = theme.TextSize() - 1
+			captionNames := []string{"Progress", "Speed", "ETA", "Size", "File"}
+			var captions, statVals [5]*canvas.Text
+			cells := make([]fyne.CanvasObject, 0, len(captionNames))
+			for i, name := range captionNames {
+				capText := canvas.NewText(name, color.NRGBA{R: 140, G: 146, B: 158, A: 255})
+				capText.TextSize = theme.TextSize() - 2
+				valText := canvas.NewText("—", theme.ForegroundColor())
+				valText.TextStyle = fyne.TextStyle{Bold: true}
+				captions[i], statVals[i] = capText, valText
+				cells = append(cells, container.NewVBox(capText, valText))
+			}
+			statsRow := container.New(&queueStatsLayout{weights: []float32{1, 1, 1, 1, 2.2}}, cells...)
+			track := canvas.NewRectangle(color.NRGBA{R: 75, G: 82, B: 94, A: 255})
+			track.CornerRadius = 3
 			fill := canvas.NewRectangle(theme.PrimaryColor())
-			barBox := container.New(&queueProgressBarLayout{height: 4}, track, fill)
-			return container.NewVBox(title, urlLabel, detailsLabel, statsLabel, barBox)
+			fill.CornerRadius = 3
+			barLayout := &queueProgressBarLayout{height: 6}
+			barBox := container.New(barLayout, track, fill)
+			content := container.NewVBox(header, detailsText, barBox, statsRow)
+			var handle *queueDragHandle
+			handle = newQueueDragHandle(
+				func() bool { return beginQueueDrag(handle) },
+				moveQueueDrag,
+				finishQueueDrag,
+			)
+			grip := container.NewHBox(accent, handle)
+			inner := container.NewBorder(nil, nil, grip, nil, container.NewPadded(content))
+			// Transparent 3px lines above and below the card; one of them turns
+			// cyan to show where a dragged card will be dropped.
+			dropTop := canvas.NewRectangle(color.NRGBA{})
+			dropTop.SetMinSize(fyne.NewSize(1, 3))
+			dropBottom := canvas.NewRectangle(color.NRGBA{})
+			dropBottom.SetMinSize(fyne.NewSize(1, 3))
+			body := container.NewStack(background, container.NewPadded(inner))
+			card := container.NewBorder(dropTop, dropBottom, nil, nil, body)
+			removeRowWidgets[card] = &queueCardWidgets{
+				background: background, accent: accent, title: title,
+				handle: handle, dropTop: dropTop, dropBottom: dropBottom,
+				statusText: statusText, statusBG: statusBG,
+				details: detailsText, captions: captions, statVals: statVals,
+				bar: barBox, barLayout: barLayout, barFill: fill, remove: removeBtn,
+			}
+			return card
 		},
 		func(id widget.ListItemID, obj fyne.CanvasObject) {
-			row := obj.(*fyne.Container)
-			titleLabel := row.Objects[0].(*widget.Label)
-			urlLabel := row.Objects[1].(*widget.Label)
-			detailsLabel := row.Objects[2].(*widget.Label)
-			statsLabel := row.Objects[3].(*widget.Label)
-			// The slim progress track is a custom two-rectangle container.
-			barBox := row.Objects[4].(*fyne.Container)
-			barLayout := barBox.Layout.(*queueProgressBarLayout)
+			card := obj.(*fyne.Container)
+			parts := removeRowWidgets[card]
+			if parts == nil || int(id) >= len(queueItems) {
+				return
+			}
 			item := queueItems[id]
-			prefix := ""
-			switch {
-			case queueRunning && queueAwaitingConfirm && int(id) == queueIndex:
-				prefix = "⚠  "
-			case queueRunning && queueTaskActive && int(id) == queueIndex:
-				prefix = "▶  "
-			case item.status == "completed":
-				prefix = "✓  "
-			case item.status == "failed":
-				prefix = "✗  "
-			case item.status == "skipped":
-				prefix = "↷  "
-			default:
-				prefix = fmt.Sprintf("%d. ", int(id)+1)
+			removeRowIDs[parts.remove] = int(id)
+			dragRowIDs[parts.handle] = int(id)
+			if queueRunning {
+				parts.remove.Disable()
+			} else {
+				parts.remove.Enable()
 			}
-			titleLabel.SetText(prefix + item.title)
-			urlValue := queueArgValue(item.args, "-u")
-			if urlValue == "" {
-				urlValue = "Not applicable"
-			}
-			urlLabel.SetText("URL: " + queueShortText(urlValue, 105))
+			active := queueRunning && queueTaskActive && int(id) == queueIndex
+			paused := active && queuePaused
+			statusText, statusColor := queueStatusPresentation(item.status, active, paused)
+			parts.title.SetText(queueTaskDisplayTitle(int(id)+1, item))
+			parts.statusText.Text = statusText
+			parts.statusText.Refresh()
+			parts.statusBG.FillColor = statusColor
+			parts.statusBG.Refresh()
+			parts.accent.FillColor = statusColor
+			parts.accent.Refresh()
+			parts.background.FillColor = queueCardBackground(item.status, active, isDarkTheme)
+			parts.background.Refresh()
 			outDir := queueArgValue(item.args, "-d")
 			if outDir == "" {
 				outDir = "Default"
@@ -1676,48 +2235,109 @@ func Run() {
 			if outName == "" {
 				outName = "Auto-generated"
 			}
-			detailsLabel.SetText("Output Dir: " + queueShortText(outDir, 55) + "    Output Name: " + queueShortText(outName, 35))
-			pct := item.pctText
-			if pct == "" {
-				if item.status == "completed" {
-					pct = "100%"
+			mutedText := color.NRGBA{R: 165, G: 170, B: 180, A: 255}
+			captionText := color.NRGBA{R: 140, G: 146, B: 158, A: 255}
+			borderColor := color.NRGBA{R: 62, G: 66, B: 75, A: 255}
+			if !isDarkTheme {
+				mutedText = color.NRGBA{R: 90, G: 96, B: 108, A: 255}
+				captionText = color.NRGBA{R: 112, G: 118, B: 130, A: 255}
+				borderColor = color.NRGBA{R: 214, G: 218, B: 226, A: 255}
+			}
+			if active {
+				borderColor = statusColor
+			}
+			isDragged := queueDragActive && int(id) == queueDragFrom
+			isDropTarget := queueDragActive && int(id) == queueDragTo && queueDragTo != queueDragFrom
+			parts.background.StrokeWidth = 1
+			if isDragged {
+				borderColor = queueDragAccent
+				parts.background.StrokeWidth = 2
+			}
+			parts.background.StrokeColor = borderColor
+			parts.background.Refresh()
+			parts.dropTop.FillColor = color.NRGBA{}
+			parts.dropBottom.FillColor = color.NRGBA{}
+			if isDropTarget {
+				if queueDragTo < queueDragFrom {
+					parts.dropTop.FillColor = queueDragAccent
 				} else {
-					pct = "—"
+					parts.dropBottom.FillColor = queueDragAccent
 				}
 			}
-			speed := item.speedText
+			parts.dropTop.Refresh()
+			parts.dropBottom.Refresh()
+			moveLo, moveHi := queueMoveRange()
+			parts.handle.disabled = queueStopRequested || int(id) < moveLo || int(id) > moveHi || !queueTaskMovable(item.status)
+			parts.handle.Refresh()
+			parts.details.Text = "Output: " + queueShortText(outDir, 52) + "   ·   Name: " + queueShortText(outName, 26)
+			parts.details.Color = mutedText
+			parts.details.Refresh()
+			pct := item.pctText
+			if item.status == "completed" {
+				pct = "100%"
+			} else if pct == "" {
+				pct = "—"
+			}
+			speed, eta, size, file := item.speedText, item.etaText, item.sizeText, item.fileName
 			if speed == "" {
 				speed = "—"
 			}
-			eta := item.etaText
 			if eta == "" {
 				eta = "—"
 			}
-			size := item.sizeText
 			if size == "" {
 				size = "—"
 			}
-			file := item.fileName
 			if file == "" {
 				file = "—"
 			}
-			statsLabel.SetText("Progress: " + pct + "    Speed: " + speed + "    ETA: " + eta + "    Size: " + size + "    File: " + queueShortText(file, 45))
-			barLayout.value = item.percent
-			if item.status == "completed" {
-				barLayout.value = 1
+			statValues := [5]string{pct, speed, eta, size, queueShortText(file, 34)}
+			for i, value := range statValues {
+				parts.captions[i].Color = captionText
+				parts.captions[i].Refresh()
+				parts.statVals[i].Text = value
+				parts.statVals[i].Color = theme.ForegroundColor()
+				if i == 0 && (active || item.status == "completed" || item.status == "failed") {
+					// Progress is tinted with the status colour, like the badge.
+					parts.statVals[i].Color = statusColor
+				}
+				parts.statVals[i].Refresh()
 			}
-			barBox.Refresh()
+			parts.barLayout.value = item.percent
+			if item.status == "completed" {
+				parts.barLayout.value = 1
+			}
+			fillColor := theme.PrimaryColor()
+			switch {
+			case item.status == "completed":
+				fillColor = color.NRGBA{R: 35, G: 170, B: 95, A: 255}
+			case item.status == "failed":
+				fillColor = color.NRGBA{R: 210, G: 65, B: 70, A: 255}
+			case paused:
+				fillColor = color.NRGBA{R: 220, G: 155, B: 55, A: 255}
+			case active:
+				fillColor = color.NRGBA{R: 55, G: 130, B: 235, A: 255}
+			case item.status == "cancelled" || item.status == "interrupted":
+				fillColor = color.NRGBA{R: 115, G: 120, B: 130, A: 255}
+			default:
+				fillColor = color.NRGBA{R: 115, G: 120, B: 130, A: 255}
+			}
+			parts.barFill.FillColor = fillColor
+			parts.barFill.Refresh()
+			parts.bar.Refresh()
 		},
 	)
-	queueList.OnSelected = func(id widget.ListItemID) { queueSelected = int(id) }
 	queueScroll := container.NewVScroll(queueList)
 	// The Queue page must fit compact laptop windows (1366x768). Keep the
 	// task list useful but do not let its old 360px minimum squeeze the monitor.
 	queueScroll.SetMinSize(fyne.NewSize(0, 105))
 
 	refreshQueue := func() {
+		saveQueueSnapshot()
 		queueList.Refresh()
-		if queueRunning && queueAwaitingConfirm {
+		if queueRunning && queueStopRequested {
+			queueStatusLabel.SetText("Stopping current task; queue items are being preserved...")
+		} else if queueRunning && queueAwaitingConfirm {
 			queueStatusLabel.SetText(fmt.Sprintf("Confirmation required · %d / %d", queueIndex+1, len(queueItems)))
 		} else if queueRunning && queuePaused {
 			queueStatusLabel.SetText(fmt.Sprintf("Queue paused · %d / %d", queueIndex+1, len(queueItems)))
@@ -1735,12 +2355,17 @@ func Run() {
 				queueNavBtn.SetText(fmt.Sprintf("Queue (%d)", len(queueItems)))
 			}
 		}
-		if queueRunning {
+		hasRunnableTask := false
+		for _, item := range queueItems {
+			if item.status != "completed" && item.status != "skipped" {
+				hasRunnableTask = true
+				break
+			}
+		}
+		if queueRunning || !hasRunnableTask {
 			queueStartBtn.Disable()
-		} else if len(queueItems) > 0 {
-			queueStartBtn.Enable()
 		} else {
-			queueStartBtn.Disable()
+			queueStartBtn.Enable()
 		}
 		if queueRunning && !queueAwaitingConfirm && !queueStopRequested {
 			queuePauseBtn.Enable()
@@ -1782,34 +2407,76 @@ func Run() {
 		}
 		return false
 	}
-
-	finishQueueStop := func(currentTaskAttempted bool) {
-		keepFrom := queueIndex
-		if currentTaskAttempted {
-			keepFrom++
+	moveQueueTask = func(from, to int) {
+		if from < 0 || from >= len(queueItems) || to < 0 || to >= len(queueItems) || from == to {
+			queueList.Refresh()
+			return
 		}
+		item := queueItems[from]
+		queueItems = append(queueItems[:from], queueItems[from+1:]...)
+		queueItems = append(queueItems, queuedTask{})
+		copy(queueItems[to+1:], queueItems[to:])
+		queueItems[to] = item
+		refreshQueue() // also saves the new order to disk
+		queueStatusLabel.SetText(fmt.Sprintf("Moved task to position %d", to+1))
+	}
+
+	removeQueueTask = func(index int) {
+		if queueRunning || index < 0 || index >= len(queueItems) {
+			return
+		}
+		queueItems = append(queueItems[:index], queueItems[index+1:]...)
+		queueHasAfter = queueHasNonInfoTasks()
+		refreshQueue()
+	}
+
+	// finishQueueStop preserves the task that was interrupted. A task that
+	// actually completed just before the stop callback is not replayed; every
+	// other active task is reset to waiting so the user can retry it explicitly.
+	finishQueueStop := func(currentStatus string) {
+		keepFrom := queueIndex
 		if keepFrom < 0 {
 			keepFrom = 0
 		}
 		if keepFrom < len(queueItems) {
-			queueItems = append([]queuedTask(nil), queueItems[keepFrom:]...)
-		} else {
-			queueItems = nil
+			current := &queueItems[keepFrom]
+			if currentStatus == "finished" {
+				current.status = "completed"
+				current.percent = 1
+				current.pctText = "100%"
+			} else {
+				current.status = "waiting"
+				current.percent = 0
+				current.pctText = "—"
+				current.speedText = "—"
+				current.etaText = "—"
+				current.sizeText = "—"
+				current.fileName = ""
+				current.hasProgress = false
+			}
 		}
+		// Do not slice queueItems here: completed and waiting cards must remain
+		// visible, and their stable Task IDs must not change after stopping.
 		queueIndex = 0
-		queueSelected = -1
 		queueRunning = false
 		queuePaused = false
 		queueStopRequested = false
 		queueTaskActive = false
 		queueAwaitingConfirm = false
 		queueMode = false
-		queueTaskDone = nil
 		queueHasAfter = queueHasNonInfoTasks()
+		if queueStopBtn != nil {
+			queueStopBtn.SetText("Stop Queue")
+		}
 		refreshQueue()
-		queueStatusLabel.SetText("Queue stopped; remaining tasks kept")
+		queueStatusLabel.SetText("Queue stopped; all task cards preserved")
 	}
 
+	// queueTaskDone is assigned once and must NEVER be set back to nil: it is
+	// the only thing that moves the queue forward when a task process exits.
+	// Clearing it after a queue finished or was stopped made every later
+	// Start Queue run hang on the first task (card stuck on "Downloading").
+	// Stale or duplicate callbacks are rejected by the guard below instead.
 	queueTaskDone = func(status string) {
 		// This callback is invoked only by a process started with a queuedSnapshot.
 		// queueMode is mutable UI state and may already have changed by the time
@@ -1820,9 +2487,9 @@ func Run() {
 		}
 		queueTaskActive = false
 		if queueStopRequested {
-			// The active task has now exited. Discard that attempted item but
-			// retain every task that had not started so the queue can resume.
-			finishQueueStop(true)
+			// The worker has exited. Keep a cancelled/failed active item for retry;
+			// only omit it if it completed successfully before cancellation won.
+			finishQueueStop(status)
 			return
 		}
 		if queueIndex >= 0 && queueIndex < len(queueItems) {
@@ -1863,7 +2530,6 @@ func Run() {
 				queueStopRequested = false
 				queueTaskActive = false
 				queueMode = false
-				queueTaskDone = nil
 				queueHasAfter = queueHasNonInfoTasks()
 				queueStatusLabel.SetText("Queue stopped; remaining tasks kept")
 				refreshQueue()
@@ -1891,7 +2557,6 @@ func Run() {
 			queueRunning = false
 			queueStopRequested = false
 			queueMode = false
-			queueTaskDone = nil
 			queuePaused = false
 			queueAwaitingConfirm = false
 			queueHasAfter = queueHasNonInfoTasks()
@@ -1920,10 +2585,11 @@ func Run() {
 					runAfterTask(a, w, afterSelect.Selected, quitApp)
 				}
 			}
-			queueItems = nil
+			// Keep completed cards visible so the user can review the result.
+			// A later Start Queue run will only consider non-completed tasks.
 			queueIndex = 0
 			queueHadFailure = false
-			queueHasAfter = false
+			queueHasAfter = queueHasNonInfoTasks()
 			refreshQueue()
 			return
 		}
@@ -1964,6 +2630,7 @@ func Run() {
 					args = append(args, "-y")
 				}
 				queueTaskActive = true
+				queueItems[queueIndex].status = "running"
 				refreshQueue()
 				snapshot := item
 				startCommandExecution(args, item.title, &snapshot)
@@ -1977,6 +2644,7 @@ func Run() {
 
 		queueMode = true
 		queueTaskActive = true
+		queueItems[queueIndex].status = "running"
 		refreshQueue()
 		snapshot := item
 		startCommandExecution(args, item.title, &snapshot)
@@ -1995,6 +2663,7 @@ func Run() {
 		formSnapshot := captureProfile()
 		targetSnapshot := strings.TrimSpace(primaryEntry.Text)
 		queueItems = append(queueItems, queuedTask{
+			id:     newQueueTaskID(),
 			title:  title,
 			args:   append([]string(nil), args...),
 			target: targetSnapshot,
@@ -2044,6 +2713,9 @@ func Run() {
 			return
 		}
 		queueIndex = 0
+		for queueIndex < len(queueItems) && (queueItems[queueIndex].status == "completed" || queueItems[queueIndex].status == "skipped") {
+			queueIndex++
+		}
 		queueRunning = true
 		queuePaused = false
 		queueStopRequested = false
@@ -2059,13 +2731,20 @@ func Run() {
 			return
 		}
 		queuePaused = !queuePaused
+		if queueTaskActive && queueIndex >= 0 && queueIndex < len(queueItems) {
+			if queuePaused {
+				queueItems[queueIndex].status = "paused"
+			} else {
+				queueItems[queueIndex].status = "running"
+			}
+		}
 		refreshQueue()
 		if !queuePaused && !queueTaskActive {
 			startNextQueueTask()
 		}
 	})
 	queuePauseBtn.Disable()
-	queueStopBtn = widget.NewButtonWithIcon("Stop Queue", svgIconResource("queue_stop.svg", queueSquareSVG, isDarkTheme), func() {
+	queueStopBtn = widget.NewButtonWithIcon("Stop Queue", svgIconResource("queue_stop.svg", queueSquareSVG, true), func() {
 		if !queueRunning || queueAwaitingConfirm {
 			return
 		}
@@ -2075,48 +2754,181 @@ func Run() {
 		mu.Lock()
 		cFunc := cancel
 		kFunc := killNow
-		if cFunc != nil && !stopping.Load() {
+		alreadyStopping := stopping.Load()
+		if cFunc != nil && !alreadyStopping {
 			stopping.Store(true)
 		}
 		mu.Unlock()
 
 		if cFunc == nil {
 			// No process is active (for example, between queue items).
-			finishQueueStop(false)
+			finishQueueStop("")
 			return
 		}
 
 		refreshQueue()
-		queueStatusLabel.SetText("Stopping current task...")
-		cFunc()
 		if kFunc != nil {
+			queueStatusLabel.SetText("Force-stopping current task...")
+			queueStopBtn.SetText("Force Stopping...")
 			go kFunc()
+			return
 		}
+		if alreadyStopping {
+			queueStatusLabel.SetText("Stop requested; waiting for the process to exit...")
+		} else {
+			queueStatusLabel.SetText("Stopping current task...")
+		}
+		cFunc()
 	})
 	queueStopBtn.Importance = widget.DangerImportance
 	queueStopBtn.Disable()
-	queueRemoveBtn = widget.NewButtonWithIcon("Remove Selected", svgIconResource("queue_remove.svg", queueRemoveSVG, isDarkTheme), func() {
-		if queueRunning || queueSelected < 0 || queueSelected >= len(queueItems) {
-			return
-		}
-		queueItems = append(queueItems[:queueSelected], queueItems[queueSelected+1:]...)
-		queueSelected = -1
-		queueHasAfter = queueHasNonInfoTasks()
-		refreshQueue()
-	})
+	queueStopView := container.NewThemeOverride(queueStopBtn, queueStopButtonTheme{app: a})
 	queueClearBtn = widget.NewButtonWithIcon("Clear Queue", svgIconResource("queue_clear.svg", queueClearSVG, isDarkTheme), func() {
 		if queueRunning {
 			return
 		}
 		queueItems = nil
 		queueIndex = 0
-		queueSelected = -1
 		queueAwaitingConfirm = false
 		queueHasAfter = false
 		refreshQueue()
 	})
+	refreshQueue()
+
+	// Export/import only pending queue definitions. Runtime progress and status
+	// are intentionally reset when importing so tasks always require an
+	// explicit Start Queue action.
+	exportQueueBtn := widget.NewButton("Export", func() {
+		if len(queueItems) == 0 {
+			dialog.ShowInformation("Export Queue", "There are no tasks to export.", w)
+			return
+		}
+		tasks := make([]persist.QueueTask, 0, len(queueItems))
+		start := 0
+		if queueRunning {
+			start = queueIndex
+		}
+		for _, item := range queueItems[start:] {
+			if item.status == "completed" || item.status == "skipped" {
+				continue
+			}
+			form := item.form
+			if form.Checks != nil {
+				checks := make(map[string]bool, len(form.Checks))
+				for key, value := range form.Checks {
+					checks[key] = value
+				}
+				form.Checks = checks
+			}
+			tasks = append(tasks, persist.QueueTask{
+				ID:    item.id,
+				Title: item.title, Args: append([]string(nil), item.args...),
+				Target: item.target, Form: form,
+			})
+		}
+		if len(tasks) == 0 {
+			dialog.ShowInformation("Export Queue", "There are no pending tasks to export.", w)
+			return
+		}
+		d := dialog.NewFileSave(func(file fyne.URIWriteCloser, err error) {
+			if err != nil {
+				dialog.ShowError(err, w)
+				return
+			}
+			if file == nil {
+				return
+			}
+			defer file.Close()
+			data, marshalErr := json.MarshalIndent(tasks, "", "  ")
+			if marshalErr == nil {
+				_, marshalErr = file.Write(data)
+			}
+			if marshalErr != nil {
+				dialog.ShowError(marshalErr, w)
+				return
+			}
+			dialog.ShowInformation("Export Queue", fmt.Sprintf("Exported %d task(s).", len(tasks)), w)
+		}, w)
+		d.SetFileName("tg-dlp-queue.json")
+		d.SetFilter(storage.NewExtensionFileFilter([]string{".json"}))
+		d.Show()
+	})
+	exportQueueBtn.Importance = widget.LowImportance
+
+	importQueueBtn := widget.NewButton("Import", func() {
+		if queueRunning {
+			dialog.ShowInformation("Import Queue", "Stop the running queue before importing tasks.", w)
+			return
+		}
+		d := dialog.NewFileOpen(func(file fyne.URIReadCloser, err error) {
+			if err != nil {
+				dialog.ShowError(err, w)
+				return
+			}
+			if file == nil {
+				return
+			}
+			defer file.Close()
+			data, readErr := io.ReadAll(file)
+			if readErr != nil {
+				dialog.ShowError(readErr, w)
+				return
+			}
+			var imported []persist.QueueTask
+			if decodeErr := json.Unmarshal(data, &imported); decodeErr != nil {
+				dialog.ShowError(fmt.Errorf("invalid queue JSON: %w", decodeErr), w)
+				return
+			}
+			if len(imported) == 0 {
+				dialog.ShowInformation("Import Queue", "The selected file contains no tasks.", w)
+				return
+			}
+			valid := make([]queuedTask, 0, len(imported))
+			usedIDs := make(map[string]bool, len(queueItems)+len(imported))
+			for _, existing := range queueItems {
+				usedIDs[existing.id] = true
+			}
+			for i, task := range imported {
+				if strings.TrimSpace(task.Title) == "" || len(task.Args) == 0 {
+					dialog.ShowError(fmt.Errorf("task %d is missing its title or command arguments", i+1), w)
+					return
+				}
+				form := task.Form
+				if form.Checks != nil {
+					checks := make(map[string]bool, len(form.Checks))
+					for key, value := range form.Checks {
+						checks[key] = value
+					}
+					form.Checks = checks
+				}
+				id := task.ID
+				if id == "" || usedIDs[id] {
+					id = newQueueTaskID()
+				} else {
+					observeQueueTaskID(id)
+				}
+				usedIDs[id] = true
+				valid = append(valid, queuedTask{
+					id:    id,
+					title: task.Title, args: append([]string(nil), task.Args...),
+					target: task.Target, form: form, status: "waiting",
+				})
+			}
+			queueItems = append(queueItems, valid...)
+			queueIndex = 0
+			queueHasAfter = queueHasNonInfoTasks()
+			refreshQueue()
+			statusLabel.SetText(fmt.Sprintf("Imported %d task(s) into queue", len(valid)))
+		}, w)
+		d.SetFilter(storage.NewExtensionFileFilter([]string{".json"}))
+		d.Show()
+	})
+	importQueueBtn.Importance = widget.LowImportance
+
 	queueHeader := container.NewHBox(
 		widget.NewLabelWithStyle("Task Queue", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		importQueueBtn,
+		exportQueueBtn,
 		layout.NewSpacer(),
 		queueStatusLabel,
 	)
@@ -2137,7 +2949,7 @@ func Run() {
 	queueFooter := container.NewHBox(
 		queueAfterAction,
 		layout.NewSpacer(),
-		queueStartBtn, queuePauseBtn, queueStopBtn, queueRemoveBtn, queueClearBtn,
+		queueStartBtn, queuePauseBtn, queueStopView, queueClearBtn,
 	)
 	queuePanel := container.NewBorder(
 		queueHeader,
@@ -2471,6 +3283,7 @@ func Run() {
 				selectedArgs := tgdlp.ReplaceDownloadURLs(baseArgs, urls)
 				formSnapshot := captureProfile()
 				queueItems = append(queueItems, queuedTask{
+					id:     newQueueTaskID(),
 					title:  "Download (dl)",
 					args:   selectedArgs,
 					target: sourceURL,
@@ -2986,6 +3799,8 @@ func Run() {
 	// This removes the old title row and saves vertical space on 1366x768 screens.
 	mainNavBtn = widget.NewButtonWithIcon("Home", activeIcons().home, nil)
 	queueNavBtn = widget.NewButtonWithIcon("Queue", activeIcons().queue, nil)
+	// Refresh the restored queue count after the navigation button exists.
+	refreshQueue()
 	mainPageStack = container.NewStack(mainPage)
 
 	showMainPage := func() {
@@ -3028,7 +3843,8 @@ func Run() {
 	)
 
 	// Only page content scrolls; navigation/actions and status stay fixed.
-	w.SetContent(container.NewBorder(globalNavigationBar, statusBar, nil, nil, mainPageStack))
+	mainContent := container.NewBorder(globalNavigationBar, statusBar, nil, nil, mainPageStack)
+	w.SetContent(container.New(&minimumWindowLayout{minimum: fyne.NewSize(900, 650)}, mainContent))
 
 	// Initialize UI mode & disabled action button until account check completes
 	syncCommandUI("Download (dl)")
@@ -3170,6 +3986,7 @@ func Run() {
 		if !quitting.CompareAndSwap(false, true) {
 			return
 		}
+		saveQueueSnapshot()
 		backgroundStopOnce.Do(func() { close(backgroundStop) })
 		<-configSaveDone
 		_ = persist.SaveConfig(snapshotConfig())
@@ -3199,7 +4016,7 @@ func Run() {
 
 		d := dialog.NewConfirm(
 			"Confirm Exit",
-			"A task or queued work is still active. Are you sure you want to exit?\n\nThe current task will be stopped, pending queue items will be discarded, and any After Action will be skipped.",
+			"A task or queued work is still active. Are you sure you want to exit?\n\nThe current task will be interrupted and saved for retry. Remaining queue items will be saved and restored the next time you open the app. Any After Action will be skipped.",
 			func(confirmed bool) {
 				closePromptOpen.Store(false)
 				if !confirmed {
@@ -3217,7 +4034,6 @@ func Run() {
 				queueStopRequested = false
 				queueTaskActive = false
 				queueMode = false
-				queueTaskDone = nil
 				mu.Lock()
 				c := cancel
 				if c != nil {

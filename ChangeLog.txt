@@ -1,12 +1,24 @@
+version 1.0.1.9
+    Added drag and drop reordering of Queue cards (grip handle on the left, cyan highlight and drop line, Motrix Next style)
+    Fixed Queue stuck on "Downloading" after 100% (second and later Start Queue runs never advanced to the next task)
+    Fixed After Action (Shutdown / Reboot / Sleep): the countdown now restores a minimized window and brings it to the front
+    Changed Queue card title to "1. https://t.me/channel/123 (dl)" format
+    Improved Queue status badge (Waiting / Downloading / Completed) with rounded colored style
+    Added status accent bar and labeled Progress / Speed / ETA / Size / File columns with high-contrast text to Queue card
+    Added Persistent Queue — automatically save unfinished tasks
+    Restore pending queue on application startup
+    Resume restored queue manually with Start Queue
+    Preserve active task for retry after application exit
+
 version 1.0.1.8
     Added Fetch Preview
     Fixed Fetch Preview Layout
     Fixed Queue Notification Logic
     Added Queue Details
-    Added Queue Card Progressbar
-    Changed Slim Progressbar
+    Added Queue Card Progress bar
+    Changed Slim Progress bar
     Change Home and Queue and added Icon
-    Added tg-dlp Notfound new run button
+    Added tg-dlp Not found new run button
     Added Auto Account Management Open
     Fixed minimum windows size
     Added Queue Button Icons
@@ -18,7 +30,7 @@ version 1.0.1.7
     Added command-integration
     Fixed Global Toolbar
     Fixed Scrollbar Spacing
-    Moved Progressbar and Log to Queue
+    Moved Progress bar and Log to Queue
     Make Info Fetch Logic
     Make Compact Layout
 
