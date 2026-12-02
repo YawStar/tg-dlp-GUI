@@ -30,9 +30,16 @@ var (
 )
 
 func ParseLine(line string) Progress {
+	return ParseCleanLine(StripANSI(line))
+}
+
+// ParseCleanLine parses a line that has already had ANSI/control sequences
+// removed. Callers that sanitize output before logging can use this to avoid
+// running the ANSI regular expressions twice for every PTY line.
+func ParseCleanLine(line string) Progress {
 	var p Progress
 
-	trimmed := strings.TrimSpace(StripANSI(line))
+	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
 		return p
 	}

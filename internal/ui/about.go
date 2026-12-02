@@ -16,12 +16,11 @@ import (
 
 	"tg-dlp_GUI/assets"
 	"tg-dlp_GUI/internal/persist"
+	"tg-dlp_GUI/internal/version"
 )
 
 const (
 	AppName        = "tg-dlp GUI"
-	AppVersion     = "1.0.1.5"
-	AppReleaseDate = "30.Nov.2026"
 	AppDeveloper   = "YawHackka (YawStar)"
 	AppRepoURL     = "https://github.com/YawStar/tg-dlp-gui"
 	AppUpstreamURL = "https://github.com/YawStar/tg-dlp"
@@ -39,7 +38,7 @@ func newLink(text, raw string) fyne.CanvasObject {
 // aboutText is what "Copy info" puts on the clipboard (handy for bug reports).
 func aboutText() string {
 	return fmt.Sprintf("%s %s (%s)\nGo %s, %s/%s\n%s",
-		AppName, AppVersion, AppReleaseDate,
+		AppName, version.Number, version.ReleaseDate,
 		strings.TrimPrefix(runtime.Version(), "go"), runtime.GOOS, runtime.GOARCH,
 		AppRepoURL)
 }
@@ -64,7 +63,7 @@ func showAboutDialog(a fyne.App, w fyne.Window) {
 			SizeName:  theme.SizeNameHeadingText,
 			TextStyle: fyne.TextStyle{Bold: true},
 		}),
-		center("Version "+AppVersion, widget.RichTextStyle{ColorName: theme.ColorNamePlaceHolder}),
+		center("Version "+version.Number, widget.RichTextStyle{ColorName: theme.ColorNamePlaceHolder}),
 		widget.NewSeparator(),
 	)
 
@@ -73,8 +72,8 @@ func showAboutDialog(a fyne.App, w fyne.Window) {
 	desc.Wrapping = fyne.TextWrapWord
 
 	info := widget.NewForm(
-		widget.NewFormItem("Version", widget.NewLabel(AppVersion)),
-		widget.NewFormItem("Released", widget.NewLabel(AppReleaseDate)),
+		widget.NewFormItem("Version", widget.NewLabel(version.Number)),
+		widget.NewFormItem("Released", widget.NewLabel(version.ReleaseDate)),
 		widget.NewFormItem("Developer", widget.NewLabel(AppDeveloper)),
 		widget.NewFormItem("Repository", newLink(strings.TrimPrefix(AppRepoURL, "https://"), AppRepoURL)),
 		widget.NewFormItem("Powered by", newLink("tg-dlp", AppUpstreamURL)),

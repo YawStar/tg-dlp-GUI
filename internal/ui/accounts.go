@@ -12,12 +12,15 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	tdaccounts "tg-dlp_GUI/internal/tgcore/accounts"
+	tdsession "tg-dlp_GUI/internal/tgcore/session"
 	"tg-dlp_GUI/internal/tgdlp"
 )
 
 // showAccountsDialog is the GUI version of the "tg-dlp accounts" menu.
-//   proxyArgs: extra global flags (e.g. --proxy) used for the QR login
-//   onChanged: called after the active account / account list changed
+//
+//	proxyArgs: extra global flags (e.g. --proxy) used for the QR login
+//	onChanged: called after the active account / account list changed
 func showAccountsDialog(w fyne.Window, proxyArgs func() []string, onChanged func()) {
 	var (
 		items    []tgdlp.Account
@@ -195,7 +198,20 @@ func showAccountsDialog(w fyne.Window, proxyArgs func() []string, onChanged func
 					return
 				}
 				run("Renaming...", newName, true, func() (string, error) {
-					return tgdlp.RunHidden(20*time.Second, "rename", it.Profile, newName)
+					out, err := tgdlp.RunHidden(20*time.Second, "rename", it.Profile, newName)
+					if err == nil {
+						if configDir, dirErr := tgdlp.ConfigDir(); dirErr == nil {
+							oldProfile := it.Profile
+							if oldProfile == "default" {
+								oldProfile = ""
+							}
+							tdsession.MovePasswordCache(
+								tdaccounts.SessionPath(configDir, oldProfile),
+								tdaccounts.SessionPath(configDir, newName),
+							)
+						}
+					}
+					return out, err
 				})
 			}, w)
 		d.Show()
@@ -236,6 +252,15 @@ func showAccountsDialog(w fyne.Window, proxyArgs func() []string, onChanged func
 					after, lerr := tgdlp.ListAccounts()
 					if lerr == nil && tgdlp.ProfileExists(after, it.Profile) {
 						return out, errors.New("the account is still in the list")
+					}
+					if configDir, dirErr := tgdlp.ConfigDir(); dirErr == nil {
+						profile := it.Profile
+						if profile == "default" {
+							profile = ""
+						}
+						sessionPath := tdaccounts.SessionPath(configDir, profile)
+						tdsession.ClearPasswordCache(sessionPath)
+						tdsession.ClearPendingPassword(sessionPath)
 					}
 					return "Removed " + it.Label + " [profile: " + it.Profile + "]", nil
 				})

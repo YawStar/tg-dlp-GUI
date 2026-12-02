@@ -84,24 +84,26 @@
 
 ## Download လုပ်ရန်
 
-Platform အားလုံးအတွက် build များကို push လုပ်တိုင်း GitHub Actions က ဖန်တီးပေးပါသည်။ [**Actions** tab](https://github.com/YawStar/tg-dlp-gui/actions/workflows/build.yml) ကိုဖွင့်ပြီး နောက်ဆုံး အောင်မြင်သော run ကိုရွေးကာ သင့်စနစ်နှင့်ကိုက်သည့် artifact ကို download လုပ်ပါ။
+ထောက်ပံ့ထားသော platform အားလုံးအတွက် အဆင်သင့်တည်ဆောက်ထားသော binary များကို [**Releases**](https://github.com/YawStar/tg-dlp-gui/releases/latest) စာမျက်နှာမှ တိုက်ရိုက် ဒေါင်းလုဒ်ဆွဲနိုင်ပါသည်။ Source မှ build လုပ်ရန် မလိုအပ်ပါ။
 
-| Platform | Artifact | ပါဝင်သည်များ |
-|---|---|---|
-| Windows 64-bit | `windows-amd64` | `tg-dlp-gui-windows-amd64.exe` |
-| Windows 32-bit | `windows-386` | `tg-dlp-gui-windows-386.exe` |
-| Linux 64-bit | `linux-amd64` | binary၊ `app-icon.png`၊ `tg-dlp-gui.desktop` |
-| Linux 32-bit | `linux-386` | binary၊ `app-icon.png`၊ `tg-dlp-gui.desktop` |
-| macOS Intel | `darwin-amd64` | `tg-dlp-gui-macos-amd64.zip` (`.app`) |
-| macOS Apple Silicon | `darwin-arm64` | `tg-dlp-gui-macos-arm64.zip` (`.app`) |
+နောက်ဆုံး release သို့သွားပြီး သင့်စနစ်နှင့် ကိုက်ညီသော ဖိုင်ကို ဒေါင်းလုဒ်ဆွဲပါ။
 
-> Artifact များကို ၁၄ ရက်သာ သိမ်းထားပါသည်။
->
-> Build များကို code-sign မလုပ်ထားပါ။ Windows SmartScreen က ပထမဆုံးအကြိမ် သတိပေးနိုင်ပါသည် (**More info → Run anyway** ကိုရွေးပါ)။ macOS တွင် app ပေါ်ကို right-click နှိပ်ပြီး **Open** ကိုရွေးရန် လိုနိုင်သည်၊ သို့မဟုတ် `xattr -dr com.apple.quarantine tg-dlp-gui.app` ကို run ပါ။
+| Platform | Release ဖိုင် / Format | အသေးစိတ် |
+| :--- | :--- | :--- |
+| **Windows (64-bit)** | `tg-dlp-GUI_v1.0.1_9_Windows_x64_Setup.exe`<br>`tg-dlp-GUI_v1.0.1_9_Windows_x64_Portable.zip` | Installer သို့မဟုတ် Portable ဗားရှင်း။ |
+| **Windows (32-bit)** | `tg-dlp-GUI_v1.0.1_9_Windows_x32_Setup.exe`<br>`tg-dlp-GUI_v1.0.1_9_Windows_x32_Portable.zip` | Installer သို့မဟုတ် Portable ဗားရှင်း။ |
+| **Linux (64-bit)** | `tg-dlp-gui_v1.0.1_9_amd64.deb`<br>`tg-dlp-GUI_v1.0.1_9_Linux_amd64_AppImage`<br>`tg-dlp-GUI_v1.0.1_9_Linux_amd64_Portable.zip` | Debian/Ubuntu အတွက် `.deb`၊ စကြဝဠာ Linux အတွက် `.AppImage` သို့မဟုတ် Portable zip ကို ရွေးပါ။ |
+| **Linux (32-bit)** | `tg-dlp-gui_v1.0.1_9_i386.deb`<br>`tg-dlp-GUI_v1.0.1_9_Linux_i386_AppImage`<br>`tg-dlp-GUI_v1.0.1_9_Linux_i386_Portable.zip` | 32-bit Linux စနစ်ဟောင်းများအတွက်။ |
+| **macOS (Intel)** | `tg-dlp-GUI_v1.0.1_9_macOS_Intel.dmg`<br>`tg-dlp-GUI_v1.0.1_9_macOS_Intel_Portable.zip` | DMG installer သို့မဟုတ် Portable zip။ |
+| **macOS (Apple Silicon)** | `tg-dlp-GUI_v1.0.1_9_macOS_Apple_Silicon.dmg`<br>`tg-dlp-GUI_v1.0.1_9_macOS_Apple_Silicon_Portable.zip` | M1/M2/M3 chip များအတွက်။ DMG သို့မဟုတ် Portable zip။ |
+
+> **မှတ်ချက်:** Build များကို code-sign မလုပ်ထားပါ။ Windows SmartScreen က ပထမဆုံးအကြိမ် သတိပေးနိုင်ပါသည် (**More info → Run anyway** ကိုရွေးပါ)။ macOS တွင် app ပေါ်ကို right-click နှိပ်ပြီး **Open** ကိုရွေးရန် လိုနိုင်သည်၊ သို့မဟုတ် `xattr -dr com.apple.quarantine tg-dlp-gui.app` ကို run ပါ။
 
 ---
 
 ## Source မှ Build လုပ်ရန်
+
+အကယ်၍ သင်ကိုယ်တိုင် application ကို build လုပ်လိုပါက အောက်ပါအဆင့်များကို လိုက်နာပါ။
 
 ### ကြိုတင်လိုအပ်ချက်များ
 
@@ -197,6 +199,33 @@ tg-dlp-gui/
 ```
 
 `dist/` နှင့် ထုတ်ပေးလိုက်သည့် `rsrc_windows_*.syso` ဖိုင်များသည် build output ဖြစ်သဖြင့် git က ignore လုပ်ထားပါသည်။
+
+---
+
+## လုံခြုံရေး (Security)
+
+- Session-password cache ကို OS ၏ credential vault တွင် သိမ်းဆည်းထားပြီး Base64 ဖိုင်အဖြစ် မသိမ်းပါ။
+- GUI QR-login လုပ်ငန်းစဉ်တွင် အသုံးပြုသော ယာယီ password ကို memory ထဲတွင်သာ ပို့ဆောင်ပြီး၊ GUI က ၎င်းကို `.newpass` ဖိုင်အဖြစ် မရေးတော့ပါ။
+- ရှိပြီးသား Base64 `.cache` ဖိုင်များကို ပထမဆုံးအသုံးပြုချိန်တွင် OS vault သို့ ပြောင်းရွှေ့ပါသည်။ Vault မရရှိနိုင်ပါက cache ဖိုင်ဟောင်းကို ဖျက်ပြီး application က session password ကို ပြန်တောင်းပါသည်။
+- `username:password@` ပါသော Proxy URL များကို OS vault တွင် သိမ်းဆည်းပါသည်။ `config.json` တွင် အသုံးပြုသူအချက်အလက်မပါသော proxy လိပ်စာကိုသာ သိမ်းပါသည်။
+- Custom arguments၊ history targets၊ command lines နှင့် task-log လိုင်းအသစ်များကို disk သို့ မရေးမီ password/token ပုံစံများအတွက် ဖုံးကွယ် (redact) လုပ်ပါသည်။
+- Unix-like စနစ်များတွင် application data နှင့် log directory များကို ပိုင်ရှင်သာ အသုံးပြုနိုင်သော ခွင့်ပြုချက်များဖြင့် ဖန်တီးပါသည်။ Windows တွင် လက်ရှိအသုံးပြုသူ၏ AppData ACL ကို အားထားပါသည်။
+- Windows တွင် keyring backend က Credential Manager ကို သုံးပြီး၊ macOS တွင် Keychain ကို သုံးကာ၊ Linux တွင် အလုပ်လုပ်သော Secret Service provider (အများအားဖြင့် GNOME Keyring) လိုအပ်ပါသည်။ OS vault မရရှိနိုင်ပါက secret များကို plaintext ဖိုင်များအဖြစ် မရေးဘဲ password မှတ်သားခြင်းကို ပိတ်ထားပါသည်။
+
+### သီးခြားစစ်ဆေးရန် လုံခြုံရေး ကန့်သတ်ချက်များ
+
+- `internal/tgauth/qrlogin.go` သည် CLI-compatible `config.enc` ကို ပုံသေ password `tg-dlp` ဖြင့် ဆက်လက် decrypt လုပ်ပါသည်။ ၎င်းသည် compatibility/obfuscation ဖြစ်ပြီး Telegram API hash အတွက် ခိုင်မာသော ကာကွယ်မှု မဟုတ်ပါ။ ၎င်းကို အစားထိုးရန် companion `tg-dlp` CLI တွင် ပေါင်းစပ်ထားသော format ပြောင်းလဲမှု လိုအပ်ပါသည်။ ဤ GUI-only patch က ထို format ကို တမင်တကာ မချိုးဖျက်ပါ။
+- ရှိပြီးသား session-password အနည်းဆုံး အရှည်မှာ ၄ လုံး ဖြစ်ပြီး ရှိပြီးသား session များကို မပျက်စီးစေရန် ဖြစ်ပါသည်။ အနာဂတ်တွင် ပေါင်းစပ်ထားသော ပြောင်းလဲမှုတစ်ခုက အသစ်ဖန်တီးသော password များအတွက် အနည်းဆုံးအရှည်ကို တိုးသင့်ပါသည်။
+- ရှိပြီးသား task-log ဖိုင်များကို အစုလိုက်အပြုံလိုက် ပြန်မရေးပါ။ log လိုင်းအသစ်များကို redact လုပ်ပြီး၊ history/config မှတ်တမ်းများကို load/save တွင် သန့်စင်ပေးပါသည်။ သို့သော် credentials များ ပါဝင်နိုင်သော log ဖိုင်ဟောင်းများကို ပြန်လည်စစ်ဆေးခြင်း သို့မဟုတ် ဖျက်ခြင်း ပြုလုပ်သင့်ပါသည်။
+- OS credential vault များက secret များကို rest တွင် ကာကွယ်ပေးသော်လည်း တူညီသော logged-in အသုံးပြုသူအဖြစ် လုပ်ဆောင်နေသော malware သို့မဟုတ် အခြား process များမှ ကာကွယ်ပေးခြင်း မရှိပါ။
+
+---
+
+## Task တန်းစီခြင်း (Task Queue)
+
+Main window သည် အစဉ်လိုက် task တန်းစီခြင်းကို ထောက်ပံ့ပါသည်။ Command တစ်ခုကို ပုံမှန်အတိုင်း ပြင်ဆင်ပြီး ၎င်း၏ argument များကို သိမ်းဆည်းရန် **Add to Queue** ကို ရွေးပါ၊ ထို့နောက် Download / Upload / Export / အခြားထောက်ပံ့သော task များကို ထပ်ထည့်ပါ။ ၎င်းတို့ကို တစ်ခုချင်းစီ အလုပ်လုပ်ရန် **Start Queue** ကို ရွေးပါ။ **Pause Queue** သည် လက်ရှိ task ပြီးဆုံးပြီးနောက် ခေတ္တရပ်ပါသည်။ **Resume Queue** က ဆက်လုပ်ပါသည်။ ရွေးထားသော စောင့်ဆိုင်းနေသည့် task ကို ဖယ်ရှားနိုင်သည် သို့မဟုတ် တန်းစီခြင်းတစ်ခုလုံးကို ရှင်းနိုင်ပါသည်။
+
+Task တစ်ခု မအောင်မြင်ပါက သို့မဟုတ် ဖျက်သိမ်းခံရပါက တန်းစီခြင်းက **Continue Queue** သို့မဟုတ် **Stop Queue** လုပ်မည်ကို မေးပါသည်။ ဆက်လုပ်ခြင်းက ကျန်ရှိသော task များကို လုပ်ဆောင်ပေးသော်လည်း တန်းစီခြင်းတွင် မအောင်မြင်မှုရှိခဲ့သောကြောင့် သတ်မှတ်ထားသော After Action ကို ကျော်သွားပါသည်။ ရပ်ခြင်းက မကြိုးစားရသေးသော task များကို နောက်ပိုင်းတွင် စတင်နိုင်ရန် သိမ်းထားပါသည်။ တန်းစီခြင်းရှိ task အားလုံး အောင်မြင်မှသာ After Action သည် တစ်ကြိမ်သာ အလုပ်လုပ်ပါသည်။ Delete နှင့် Purge တို့သည် တစ်ခုချင်း ပျက်စီးစေသော လုပ်ဆောင်ချက် အတည်ပြုချက် လိုအပ်သောကြောင့် တန်းစီခြင်းမှ ဖယ်ထုတ်ထားပါသည်။ လက်ရှိတွင် တန်းစီခြင်းကို လက်ရှိ app session အတွက် memory တွင်သာ သိမ်းထားပြီး app ပိတ်ပြီးနောက် ဆက်လက်မတည်ရှိပါ။
 
 ---
 

@@ -64,6 +64,7 @@
 - **After-task actions:** choose **Do nothing**, **Exit App**, **Shutdown**, **Sleep** or **Reboot**. The action runs only when the task succeeded (not for `Info`).
   Shutdown and Reboot show a 30-second countdown, Sleep a 10-second one. Press **Abort** to cancel or the **… Now** button to skip the wait. The choice is saved, so check it before you leave the computer.
 - **Metadata inspection (`Info`):** message ID, date, text, file type, file size and file name, with one-click copy.
+- **Fetch / Preview:** inspect channel information, run a non-downloading `dl --dry-run` preview, select media messages and add the selected message links to the Download queue.
 - **Multi-account & sessions:** add accounts with QR login, switch the active profile, rename profiles, change the session password, see the current account (`WhoAmI`), clear the cache or log out.
 - **Settings & binary management:** switch themes, open the `tg-dlp` data folder, GUI logs or data folder, check the `tg-dlp` version and update `tg-dlp`.
 
@@ -84,24 +85,26 @@
 
 ## Download
 
-Builds for every platform are created by GitHub Actions on each push. Open the [**Actions** tab](https://github.com/YawStar/tg-dlp-gui/actions/workflows/build.yml), choose the latest successful run and download the matching artifact:
+You can download pre-built binaries for all supported platforms directly from the [**Releases**](https://github.com/YawStar/tg-dlp-gui/releases/latest) page. No need to build from source.
 
-| Platform | Artifact | Contains |
-|---|---|---|
-| Windows 64-bit | `windows-amd64` | `tg-dlp-gui-windows-amd64.exe` |
-| Windows 32-bit | `windows-386` | `tg-dlp-gui-windows-386.exe` |
-| Linux 64-bit | `linux-amd64` | binary, `app-icon.png`, `tg-dlp-gui.desktop` |
-| Linux 32-bit | `linux-386` | binary, `app-icon.png`, `tg-dlp-gui.desktop` |
-| macOS Intel | `darwin-amd64` | `tg-dlp-gui-macos-amd64.zip` (`.app`) |
-| macOS Apple Silicon | `darwin-arm64` | `tg-dlp-gui-macos-arm64.zip` (`.app`) |
+Simply go to the latest release and download the file that matches your operating system and architecture:
 
-> Artifacts are kept for 14 days.
->
-> The builds are not code-signed. Windows SmartScreen may warn you the first time (choose **More info → Run anyway**). On macOS you may need to right-click the app and choose **Open**, or run `xattr -dr com.apple.quarantine tg-dlp-gui.app`.
+| Platform | Release File / Format | Details |
+| :--- | :--- | :--- |
+| **Windows (64-bit)** | `tg-dlp-GUI_v1.0.1_9_Windows_x64_Setup.exe`<br>`tg-dlp-GUI_v1.0.1_9_Windows_x64_Portable.zip` | Installer or Portable version. |
+| **Windows (32-bit)** | `tg-dlp-GUI_v1.0.1_9_Windows_x32_Setup.exe`<br>`tg-dlp-GUI_v1.0.1_9_Windows_x32_Portable.zip` | Installer or Portable version. |
+| **Linux (64-bit)** | `tg-dlp-gui_v1.0.1_9_amd64.deb`<br>`tg-dlp-GUI_v1.0.1_9_Linux_amd64_AppImage`<br>`tg-dlp-GUI_v1.0.1_9_Linux_amd64_Portable.zip` | Choose `.deb` for Debian/Ubuntu, `.AppImage` for universal Linux, or Portable zip. |
+| **Linux (32-bit)** | `tg-dlp-gui_v1.0.1_9_i386.deb`<br>`tg-dlp-GUI_v1.0.1_9_Linux_i386_AppImage`<br>`tg-dlp-GUI_v1.0.1_9_Linux_i386_Portable.zip` | For older 32-bit Linux systems. |
+| **macOS (Intel)** | `tg-dlp-GUI_v1.0.1_9_macOS_Intel.dmg`<br>`tg-dlp-GUI_v1.0.1_9_macOS_Intel_Portable.zip` | DMG installer or Portable zip. |
+| **macOS (Apple Silicon)** | `tg-dlp-GUI_v1.0.1_9_macOS_Apple_Silicon.dmg`<br>`tg-dlp-GUI_v1.0.1_9_macOS_Apple_Silicon_Portable.zip` | For M1/M2/M3 chips. DMG or Portable zip. |
+
+> **Note:** The builds are not code-signed. Windows SmartScreen may warn you the first time (choose **More info → Run anyway**). On macOS you may need to right-click the app and choose **Open**, or run `xattr -dr com.apple.quarantine tg-dlp-gui.app`.
 
 ---
 
 ## Build from Source
+
+If you prefer to build the application yourself, follow the steps below.
 
 ### Prerequisites
 

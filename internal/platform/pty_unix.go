@@ -9,8 +9,8 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
-	"time"
 
 	"github.com/creack/pty"
 )
@@ -18,6 +18,9 @@ import (
 type unixPTY struct {
 	cmd *exec.Cmd
 	f   *os.File
+
+	closeOnce sync.Once
+	closeErr  error
 }
 
 func StartPTY(exePath string, args []string) (PTYSession, error) {
@@ -46,7 +49,6 @@ func (p *unixPTY) Write(b []byte) (int, error) { return p.f.Write(b) }
 
 func (p *unixPTY) Wait() (int, error) {
 	err := p.cmd.Wait()
-	time.Sleep(200 * time.Millisecond) // let the reader drain the last output
 	if err == nil {
 		return 0, nil
 	}
@@ -72,7 +74,12 @@ func (p *unixPTY) Kill() {
 	}
 }
 
-func (p *unixPTY) Close() error { return p.f.Close() }
+func (p *unixPTY) Close() error {
+	p.closeOnce.Do(func() {
+		p.closeErr = p.f.Close()
+	})
+	return p.closeErr
+}
 
 // ------------------------------------------------------------
 // Interactive terminal (login / accounts)

@@ -6,10 +6,15 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -18,7 +23,8 @@ import (
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/term"
 
-	"tg-dlp_GUI/internal/tgcore/runtime"
+	"tg-dlp_GUI/internal/securestore"
+	tgruntime "tg-dlp_GUI/internal/tgcore/runtime"
 )
 
 // EncryptedSessionStorage implements session.Storage with AES-GCM encryption.
@@ -49,6 +55,10 @@ func (s *EncryptedSessionStorage) StoreSession(ctx context.Context, data []byte)
 	if err := os.WriteFile(tmp, encData, 0o600); err != nil {
 		return err
 	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
 	if err := os.Rename(tmp, s.Path); err != nil {
 		_ = os.Remove(tmp)
 		return err
@@ -57,7 +67,15 @@ func (s *EncryptedSessionStorage) StoreSession(ctx context.Context, data []byte)
 }
 
 func deriveKey(password string, salt []byte) []byte {
-	return argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, 32)
+	passwordBytes := []byte(password)
+	defer wipe(passwordBytes)
+	return argon2.IDKey(passwordBytes, salt, 3, 64*1024, 4, 32)
+}
+
+func wipe(b []byte) {
+	for i := range b {
+		b[i] = 0
+	}
 }
 
 func EncryptData(plaintext []byte, password string) ([]byte, error) {
@@ -66,6 +84,7 @@ func EncryptData(plaintext []byte, password string) ([]byte, error) {
 		return nil, err
 	}
 	key := deriveKey(password, salt)
+	defer wipe(key)
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -93,6 +112,7 @@ func DecryptData(data []byte, password string) ([]byte, error) {
 	ciphertext := data[16:]
 
 	key := deriveKey(password, salt)
+	defer wipe(key)
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -130,97 +150,183 @@ func PromptPassword(prompt string) string {
 }
 
 // ---------- Password cache ----------
-
+// Passwords are stored in the operating system credential vault, never in a
+// Base64/plaintext file. The old .cache file is read only for one-time migration.
 type cachedPassword struct {
 	Password  string    `json:"password"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-func cacheFilePath(sessionPath string) string {
-	return sessionPath + ".cache"
+const cacheKeyPrefix = "session-cache:"
+
+func cacheFilePath(sessionPath string) string { return sessionPath + ".cache" }
+
+func secretKey(prefix, sessionPath string) string {
+	abs, err := filepath.Abs(sessionPath)
+	if err == nil {
+		sessionPath = filepath.Clean(abs)
+	}
+	if runtime.GOOS == "windows" {
+		sessionPath = strings.ToLower(sessionPath)
+	}
+	sum := sha256.Sum256([]byte(sessionPath))
+	return prefix + hex.EncodeToString(sum[:])
 }
 
-func SavePasswordToCache(sessionPath, password string, duration time.Duration) {
-	cachePath := cacheFilePath(sessionPath)
-	cache := cachedPassword{
-		Password:  password,
-		ExpiresAt: time.Now().Add(duration),
+func decodeCachedPassword(data []byte) (cachedPassword, error) {
+	var cache cachedPassword
+	if err := json.Unmarshal(data, &cache); err != nil {
+		return cachedPassword{}, err
 	}
+	if cache.Password == "" || cache.ExpiresAt.IsZero() {
+		return cachedPassword{}, fmt.Errorf("invalid password cache")
+	}
+	return cache, nil
+}
+
+// SavePasswordToCache stores the session password in the OS credential vault.
+// If the vault is unavailable, it fails closed and does not create a file.
+func SavePasswordToCache(sessionPath, password string, duration time.Duration) error {
+	if password == "" || duration <= 0 {
+		return fmt.Errorf("invalid password cache request")
+	}
+	cache := cachedPassword{Password: password, ExpiresAt: time.Now().Add(duration)}
 	data, err := json.Marshal(cache)
 	if err != nil {
-		runtime.DebugLog("⚠ Failed to marshal cache: %v", err)
-		return
+		return err
 	}
-	encoded := base64.StdEncoding.EncodeToString(data)
-	if err := os.WriteFile(cachePath, []byte(encoded), 0600); err != nil {
-		runtime.DebugLog("⚠ Failed to write cache file: %v", err)
-	} else {
-		runtime.DebugLog("✅ Cache saved to %s (expires: %v)", cachePath, cache.ExpiresAt.Format("15:04:05"))
+	defer wipe(data)
+	err = securestore.Set(secretKey(cacheKeyPrefix, sessionPath), string(data))
+	// Remove any old Base64 cache even when the OS vault is unavailable.
+	_ = os.Remove(cacheFilePath(sessionPath))
+	if err != nil {
+		tgruntime.DebugLog("⚠ OS credential vault could not save the session password: %v", err)
+		return err
 	}
+	tgruntime.DebugLog("✅ Session password saved in the OS credential vault (expires: %v)", cache.ExpiresAt.Format("15:04:05"))
+	return nil
 }
 
 func LoadPasswordFromCache(sessionPath string) (string, bool) {
+	key := secretKey(cacheKeyPrefix, sessionPath)
+	value, err := securestore.Get(key)
+	if err == nil {
+		data := []byte(value)
+		defer wipe(data)
+		cache, parseErr := decodeCachedPassword(data)
+		if parseErr != nil || !time.Now().Before(cache.ExpiresAt) {
+			_ = securestore.Delete(key)
+			return "", false
+		}
+		return cache.Password, true
+	}
+	if !errors.Is(err, securestore.ErrNotFound) {
+		// Do not fall back to an insecure file when the vault is unavailable.
+		_ = os.Remove(cacheFilePath(sessionPath))
+		tgruntime.DebugLog("⚠ OS credential vault is unavailable; password cache was not read")
+		return "", false
+	}
+
+	// One-time migration of the old Base64-encoded JSON cache. Base64 is not
+	// encryption, so the plaintext file is removed after this migration attempt.
 	cachePath := cacheFilePath(sessionPath)
-	encodedData, err := os.ReadFile(cachePath)
-	if err != nil {
-		runtime.DebugLog("⚠ Cache not found: %v", err)
+	legacy, readErr := os.ReadFile(cachePath)
+	if readErr != nil {
 		return "", false
 	}
-	data, err := base64.StdEncoding.DecodeString(string(encodedData))
-	if err != nil {
-		runtime.DebugLog("⚠ Failed to decode cache: %v", err)
+	decoded, decodeErr := base64.StdEncoding.DecodeString(string(legacy))
+	if decodeErr != nil {
+		_ = os.Remove(cachePath)
 		return "", false
 	}
-	var cache cachedPassword
-	if err := json.Unmarshal(data, &cache); err != nil {
-		runtime.DebugLog("⚠ Failed to unmarshal cache: %v", err)
+	cache, parseErr := decodeCachedPassword(decoded)
+	if parseErr != nil || !time.Now().Before(cache.ExpiresAt) {
+		_ = os.Remove(cachePath)
 		return "", false
 	}
-
-	runtime.DebugLog("📅 Cache Expires At: %v", cache.ExpiresAt.Format("2006-01-02 15:04:05"))
-	runtime.DebugLog("⏰ Current Time: %v", time.Now().Format("2006-01-02 15:04:05"))
-
-	if time.Now().After(cache.ExpiresAt) {
-		runtime.DebugLog("⚠ Cache expired!")
-		os.Remove(cachePath)
+	if setErr := securestore.Set(key, string(decoded)); setErr != nil {
+		_ = os.Remove(cachePath)
+		tgruntime.DebugLog("⚠ Legacy password cache removed because the OS credential vault is unavailable")
 		return "", false
 	}
-	runtime.DebugLog("✅ Cache valid")
+	_ = os.Remove(cachePath)
+	tgruntime.DebugLog("✅ Legacy password cache migrated to the OS credential vault")
 	return cache.Password, true
 }
 
 func ClearPasswordCache(sessionPath string) {
-	os.Remove(cacheFilePath(sessionPath))
+	_ = securestore.Delete(secretKey(cacheKeyPrefix, sessionPath))
+	_ = os.Remove(cacheFilePath(sessionPath))
+}
+
+// MovePasswordCache follows an account when its session file is renamed.
+func MovePasswordCache(oldPath, newPath string) error {
+	oldKey := secretKey(cacheKeyPrefix, oldPath)
+	value, err := securestore.Get(oldKey)
+	if errors.Is(err, securestore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		// Account rename must remain usable even if the OS vault is locked.
+		tgruntime.DebugLog("⚠ Could not access the remembered password while renaming an account")
+		return nil
+	}
+	newKey := secretKey(cacheKeyPrefix, newPath)
+	if err := securestore.Set(newKey, value); err != nil {
+		tgruntime.DebugLog("⚠ Could not move the remembered password to the renamed account")
+		return nil
+	}
+	_ = securestore.Delete(oldKey)
+	return nil
 }
 
 // ---------- Pre-set session password ----------
 //
-// "tg-dlp config-session-password <pw>" run BEFORE the first login has no
-// session file to encrypt yet, so the password is parked here. The first login
-// picks it up (no "new password / confirm" prompts). It is removed as soon as a
-// session file exists.
+// Compatibility helpers for the CLI's pre-set session password flow. New
+// values are stored in the OS credential vault; the old Base64 .newpass file
+// is read once for backward compatibility and removed immediately.
 
 func pendingPasswordPath(sessionPath string) string {
 	return sessionPath + ".newpass"
 }
 
+func pendingSecretKey(sessionPath string) string {
+	return secretKey("pending-session-password:", sessionPath)
+}
+
 func SavePendingPassword(sessionPath, password string) error {
-	encoded := base64.StdEncoding.EncodeToString([]byte(password))
-	return os.WriteFile(pendingPasswordPath(sessionPath), []byte(encoded), 0600)
+	if password == "" {
+		return fmt.Errorf("empty pending session password")
+	}
+	err := securestore.Set(pendingSecretKey(sessionPath), password)
+	_ = os.Remove(pendingPasswordPath(sessionPath))
+	return err
 }
 
 func LoadPendingPassword(sessionPath string) (string, bool) {
+	key := pendingSecretKey(sessionPath)
+	if pw, err := securestore.Get(key); err == nil {
+		_ = securestore.Delete(key) // pending password is single-use
+		return pw, pw != ""
+	} else if !errors.Is(err, securestore.ErrNotFound) {
+		tgruntime.DebugLog("⚠ OS credential vault unavailable while reading a pending password; checking one-time legacy file")
+	}
+
+	// Compatibility with a pending password created by the CLI's older file format.
 	raw, err := os.ReadFile(pendingPasswordPath(sessionPath))
 	if err != nil {
 		return "", false
 	}
+	defer os.Remove(pendingPasswordPath(sessionPath))
 	pw, err := base64.StdEncoding.DecodeString(string(raw))
 	if err != nil || len(pw) == 0 {
 		return "", false
 	}
+	defer wipe(pw)
 	return string(pw), true
 }
 
 func ClearPendingPassword(sessionPath string) {
+	_ = securestore.Delete(pendingSecretKey(sessionPath))
 	_ = os.Remove(pendingPasswordPath(sessionPath))
 }

@@ -17,11 +17,30 @@ func ParseRateBytes(s string) float64 {
 	if err != nil {
 		return 0
 	}
-	mult := map[string]float64{
-		"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12,
-		"KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40,
+	var mult float64
+	switch m[2] {
+	case "B":
+		mult = 1
+	case "KB":
+		mult = 1e3
+	case "MB":
+		mult = 1e6
+	case "GB":
+		mult = 1e9
+	case "TB":
+		mult = 1e12
+	case "KiB":
+		mult = 1 << 10
+	case "MiB":
+		mult = 1 << 20
+	case "GiB":
+		mult = 1 << 30
+	case "TiB":
+		mult = 1 << 40
+	default:
+		return 0
 	}
-	return v * mult[m[2]]
+	return v * mult
 }
 
 func FormatRate(b float64) string {

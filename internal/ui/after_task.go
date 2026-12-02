@@ -136,8 +136,11 @@ func showPowerCountdown(a fyne.App, w fyne.Window, p powerPlan) {
 	), w)
 	d.Resize(fyne.NewSize(420, 330))
 	d.Show()
+	// The window may be minimized or hidden behind other apps: restore it and
+	// raise it above everything so the user actually sees the countdown.
+	platform.BringToFront(w)
 	w.RequestFocus()
-	// the window may be minimized, so also tell the user from outside
+	// also tell the user from outside the window
 	a.SendNotification(fyne.NewNotification("tg-dlp GUI", fmt.Sprintf("%s in %d seconds.", p.ing, p.seconds)))
 
 	go func() {

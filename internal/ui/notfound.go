@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"fmt"
 	"net/url"
+	"os/exec"
 	"runtime"
 	"sync/atomic"
 
@@ -40,20 +42,43 @@ func showTgDlpNotFoundDialog(w fyne.Window) {
 		psLbl := widget.NewLabel("Or run this in PowerShell:")
 		psEntry := widget.NewEntry()
 		psEntry.SetText(tgDlpInstallPS)
-		// keep it selectable/copyable but not editable
+		// Keep it selectable/copyable but not editable.
 		psEntry.OnChanged = func(t string) {
 			if t != tgDlpInstallPS {
 				psEntry.SetText(tgDlpInstallPS)
 			}
 		}
+
 		copyBtn := widget.NewButtonWithIcon("Copy command", theme.ContentCopyIcon(), func() {
 			w.Clipboard().SetContent(tgDlpInstallPS)
 		})
-		items = append(items, psLbl, psEntry, copyBtn)
+
+		runBtn := widget.NewButton("Run command", func() {
+			dialog.ShowConfirm(
+				"Install tg-dlp?",
+				"This will open PowerShell and download and execute the installer script from the official YawStar/tg-dlp GitHub repository. Only continue if you trust this source.\n\nDo you want to continue?",
+				func(confirmed bool) {
+					if !confirmed {
+						return
+					}
+
+					// Keep the PowerShell window open so the user can review the
+					// installation output and any error messages.
+					cmd := exec.Command("powershell.exe", "-NoProfile", "-NoExit", "-Command", tgDlpInstallPS)
+					if err := cmd.Start(); err != nil {
+						dialog.ShowError(fmt.Errorf("could not start PowerShell: %w", err), w)
+					}
+				},
+				w,
+			)
+		})
+
+		actions := container.NewHBox(copyBtn, runBtn)
+		items = append(items, psLbl, psEntry, actions)
 	}
 
 	d := dialog.NewCustom("tg-dlp not found", "OK", container.NewVBox(items...), w)
 	d.SetOnClosed(func() { notFoundDialogOpen.Store(false) })
-	d.Resize(fyne.NewSize(600, 260))
+	d.Resize(fyne.NewSize(620, 290))
 	d.Show()
 }
