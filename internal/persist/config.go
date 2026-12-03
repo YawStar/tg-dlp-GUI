@@ -42,6 +42,9 @@ type AppConfig struct {
 	WinH                 float32                `json:"win_h,omitempty"`
 	// AfterTask is what to do when a task succeeds ("Do nothing", "Shutdown", ...).
 	AfterTask string `json:"after_task,omitempty"`
+	// AutoRetry is how many times a failed queue task is retried automatically
+	// before the "Task Failed" prompt is shown (0 = off).
+	AutoRetry int `json:"auto_retry,omitempty"`
 }
 
 func configPath() string { return filepath.Join(AppDataDir(), "config.json") }

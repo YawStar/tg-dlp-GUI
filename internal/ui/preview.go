@@ -31,10 +31,6 @@ func captureCommandOutput(exePath string, args []string) (string, error) {
 				output.WriteByte('\n')
 			}
 		}
-		if err := scanner.Err(); err != nil {
-			// သင့်လိုအပ်ချက်အရ error ကို ကိုင်တွယ်ပါ၊ ဥပမာ log မှတ်တမ်းတင်ခြင်း သို့မဟုတ် အသုံးပြုသူကို အသိပေးခြင်း
-			fmt.Printf("Error reading pty: %v\n", err)
-		}
 	}()
 
 	exitCode, waitErr := pty.Wait()

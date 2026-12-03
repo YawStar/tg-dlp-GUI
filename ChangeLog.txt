@@ -1,4 +1,10 @@
 version 1.0.1.9
+    Added Clear Completed button to the Queue page (removes finished cards, safe while the queue is running)
+    Added Paste Links (Download task): paste many Telegram links at once, one queue task per link, duplicates removed
+    Added Auto-retry for failed Queue tasks (Settings > Queue: Off / 1 / 2 / 3 / 5 times, waits 5s, 10s, 15s... between attempts)
+    Added Retry button on failed Queue cards (runs next if the queue is running, otherwise on Start Queue)
+    Fixed Start Queue re-running completed cards that sit after a failed card
+    Fixed startup with no Telegram account: Manage Accounts now opens directly instead of only the Settings dialog
     Added drag and drop reordering of Queue cards (grip handle on the left, cyan highlight and drop line, Motrix Next style)
     Fixed Queue stuck on "Downloading" after 100% (second and later Start Queue runs never advanced to the next task)
     Fixed After Action (Shutdown / Reboot / Sleep): the countdown now restores a minimized window and brings it to the front

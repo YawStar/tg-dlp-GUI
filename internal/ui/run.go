@@ -53,6 +53,7 @@ type queuedTask struct {
 	sizeText    string
 	fileName    string
 	hasProgress bool
+	retries     int // automatic retries used so far (not persisted)
 }
 
 // queueStopButtonTheme keeps the Stop Queue button's foreground white while
@@ -212,6 +213,9 @@ type queueCardWidgets struct {
 	background *canvas.Rectangle
 	accent     *canvas.Rectangle
 	handle     *queueDragHandle
+	retry        *queueRetryButton
+	retryControl fyne.CanvasObject
+	header       *fyne.Container
 	dropTop    *canvas.Rectangle
 	dropBottom *canvas.Rectangle
 	title      *widget.Label
@@ -705,11 +709,13 @@ func Run() {
 		queueTaskActive      bool
 		queueAwaitingConfirm bool
 		queueHadFailure      bool
+		autoRetryMax         int // automatic retries per failed queue task (0 = off)
 		queueHasAfter        bool
 		queueMode            bool
 		queueTaskDone        func(string)
 		queueList            *widget.List
 		queueStatusLabel     *widget.Label
+		queueClearDoneBtn    *widget.Button
 		mainPageStack        *fyne.Container
 	)
 
@@ -725,6 +731,8 @@ func Run() {
 			queueNextID = number + 1
 		}
 	}
+
+	autoRetryMax = normalizeAutoRetry(cfg.AutoRetry)
 
 	// Restore the last saved queue. Tasks are deliberately restored as waiting;
 	// the user must press Start Queue to resume them.
@@ -1279,6 +1287,7 @@ func Run() {
 		addQueueBtn    *widget.Button
 		fetchInfoBtn   *widget.Button
 		previewBtn     *widget.Button
+		pasteLinksBtn  *widget.Button
 		mainActionArea *fyne.Container
 	)
 	syncCommandUI = func(selected string) {
@@ -1442,6 +1451,13 @@ func Run() {
 					previewBtn.Hide()
 				}
 			}
+			if pasteLinksBtn != nil {
+				if selected == "Download (dl)" {
+					pasteLinksBtn.Show()
+				} else {
+					pasteLinksBtn.Hide()
+				}
+			}
 			if mainActionArea != nil {
 				mainActionArea.Refresh()
 			}
@@ -1558,6 +1574,7 @@ func Run() {
 			},
 			Profiles:  profileSnapshot,
 			AfterTask: afterSelect.Selected,
+			AutoRetry: autoRetryMax,
 		}
 		if !isDarkTheme {
 			c.Theme = "light"
@@ -1991,6 +2008,8 @@ func Run() {
 	removeRowIDs := make(map[*queueRemoveButton]int)
 	removeRowWidgets := make(map[*fyne.Container]*queueCardWidgets)
 	dragRowIDs := make(map[*queueDragHandle]int)
+	retryRowIDs := make(map[*queueRetryButton]int)
+	var retryQueueTask func(index int)
 
 	// ---- drag and drop reordering (Motrix Next style) ----
 	// The card is not moved while dragging. A cyan border marks the dragged
@@ -2149,12 +2168,23 @@ func Run() {
 			})
 			removeControl := container.New(&queueRemoveButtonOffsetLayout{offset: 6},
 				container.NewGridWrap(fyne.NewSize(28, 28), removeBtn))
+			var retryBtn *queueRetryButton
+			retryBtn = newQueueRetryButton(func() {
+				if retryQueueTask != nil {
+					if index, ok := retryRowIDs[retryBtn]; ok {
+						retryQueueTask(index)
+					}
+				}
+			})
+			retryControl := container.New(&queueRemoveButtonOffsetLayout{offset: 6},
+				container.NewGridWrap(fyne.NewSize(28, 28), retryBtn))
+			retryControl.Hide() // only failed cards show it
 			rightGap := canvas.NewRectangle(color.NRGBA{A: 0})
 			rightGap.SetMinSize(fyne.NewSize(8, 1))
 			// The title takes all remaining width and is ellipsized, so a long
 			// URL never pushes the status badge out of the card.
 			header := container.NewBorder(nil, nil, nil,
-				container.NewHBox(statusBadge, removeControl, rightGap), title)
+				container.NewHBox(statusBadge, retryControl, removeControl, rightGap), title)
 			detailsText := canvas.NewText("Output: -", color.NRGBA{R: 165, G: 170, B: 180, A: 255})
 			detailsText.TextSize = theme.TextSize() - 1
 			captionNames := []string{"Progress", "Speed", "ETA", "Size", "File"}
@@ -2195,6 +2225,7 @@ func Run() {
 			removeRowWidgets[card] = &queueCardWidgets{
 				background: background, accent: accent, title: title,
 				handle: handle, dropTop: dropTop, dropBottom: dropBottom,
+				retry: retryBtn, retryControl: retryControl, header: header,
 				statusText: statusText, statusBG: statusBG,
 				details: detailsText, captions: captions, statVals: statVals,
 				bar: barBox, barLayout: barLayout, barFill: fill, remove: removeBtn,
@@ -2210,6 +2241,7 @@ func Run() {
 			item := queueItems[id]
 			removeRowIDs[parts.remove] = int(id)
 			dragRowIDs[parts.handle] = int(id)
+			retryRowIDs[parts.retry] = int(id)
 			if queueRunning {
 				parts.remove.Disable()
 			} else {
@@ -2218,6 +2250,13 @@ func Run() {
 			active := queueRunning && queueTaskActive && int(id) == queueIndex
 			paused := active && queuePaused
 			statusText, statusColor := queueStatusPresentation(item.status, active, paused)
+			if item.status == "waiting" && item.retries > 0 {
+				retryTotal := autoRetryMax
+				if item.retries > retryTotal {
+					retryTotal = item.retries
+				}
+				statusText = fmt.Sprintf("Retrying %d/%d", item.retries, retryTotal)
+			}
 			parts.title.SetText(queueTaskDisplayTitle(int(id)+1, item))
 			parts.statusText.Text = statusText
 			parts.statusText.Refresh()
@@ -2269,6 +2308,15 @@ func Run() {
 			moveLo, moveHi := queueMoveRange()
 			parts.handle.disabled = queueStopRequested || int(id) < moveLo || int(id) > moveHi || !queueTaskMovable(item.status)
 			parts.handle.Refresh()
+			showRetry := item.status == "failed" && !queueStopRequested && !queueAwaitingConfirm
+			if showRetry != parts.retryControl.Visible() {
+				if showRetry {
+					parts.retryControl.Show()
+				} else {
+					parts.retryControl.Hide()
+				}
+				parts.header.Refresh()
+			}
 			parts.details.Text = "Output: " + queueShortText(outDir, 52) + "   ·   Name: " + queueShortText(outName, 26)
 			parts.details.Color = mutedText
 			parts.details.Refresh()
@@ -2367,6 +2415,20 @@ func Run() {
 		} else {
 			queueStartBtn.Enable()
 		}
+		if queueClearDoneBtn != nil {
+			hasFinished := false
+			for _, item := range queueItems {
+				if item.status == "completed" || item.status == "skipped" {
+					hasFinished = true
+					break
+				}
+			}
+			if hasFinished && !queueStopRequested {
+				queueClearDoneBtn.Enable()
+			} else {
+				queueClearDoneBtn.Disable()
+			}
+		}
 		if queueRunning && !queueAwaitingConfirm && !queueStopRequested {
 			queuePauseBtn.Enable()
 			if queuePaused {
@@ -2407,6 +2469,45 @@ func Run() {
 		}
 		return false
 	}
+	// retryQueueTask puts a failed card back to "waiting". While the queue is
+	// running a card that was already passed is moved right behind the active
+	// task so it runs next; otherwise it keeps its place and runs on Start Queue.
+	retryQueueTask = func(index int) {
+		if index < 0 || index >= len(queueItems) || queueItems[index].status != "failed" ||
+			queueStopRequested || queueAwaitingConfirm {
+			return
+		}
+		item := queueItems[index]
+		item.status = "waiting"
+		item.percent = 0
+		item.pctText, item.speedText, item.etaText, item.sizeText, item.fileName = "", "", "", "", ""
+		item.hasProgress = false
+		item.retries = 0
+
+		if queueRunning && index < queueIndex {
+			queueItems = append(queueItems[:index], queueItems[index+1:]...)
+			queueIndex-- // everything after index moved one place up
+			pos := queueIndex
+			if queueTaskActive {
+				pos = queueIndex + 1 // right behind the running task
+			}
+			queueItems = append(queueItems, queuedTask{})
+			copy(queueItems[pos+1:], queueItems[pos:])
+			queueItems[pos] = item
+			refreshQueue()
+			queueStatusLabel.SetText("Task will run next")
+			return
+		}
+		queueItems[index] = item
+		queueHasAfter = queueHasNonInfoTasks()
+		refreshQueue()
+		if queueRunning {
+			queueStatusLabel.SetText("Task will run again in this queue")
+		} else {
+			queueStatusLabel.SetText("Task ready to retry — press Start Queue")
+		}
+	}
+
 	moveQueueTask = func(from, to int) {
 		if from < 0 || from >= len(queueItems) || to < 0 || to >= len(queueItems) || from == to {
 			queueList.Refresh()
@@ -2472,6 +2573,49 @@ func Run() {
 		queueStatusLabel.SetText("Queue stopped; all task cards preserved")
 	}
 
+	// scheduleAutoRetry runs when a queue task failed. If automatic retries are
+	// enabled and this task still has attempts left, it puts the task back to
+	// "waiting" and starts it again after a short pause (5s, 10s, 15s ... max
+	// 30s) instead of showing the "Task Failed" prompt. Returns true when a
+	// retry was scheduled.
+	scheduleAutoRetry := func() bool {
+		if autoRetryMax <= 0 || queueIndex < 0 || queueIndex >= len(queueItems) {
+			return false
+		}
+		item := &queueItems[queueIndex]
+		if len(item.args) > 0 && (item.args[0] == "delete" || item.args[0] == "purge") {
+			return false // never repeat destructive tasks automatically
+		}
+		if item.retries >= autoRetryMax {
+			return false
+		}
+		item.retries++
+		attempt := item.retries
+		item.status = "waiting"
+		item.percent = 0
+		item.pctText, item.speedText, item.etaText, item.sizeText, item.fileName = "", "", "", "", ""
+		item.hasProgress = false
+
+		delay := time.Duration(5*attempt) * time.Second
+		if delay > 30*time.Second {
+			delay = 30 * time.Second
+		}
+		refreshQueue()
+		queueStatusLabel.SetText(fmt.Sprintf("Task failed — retrying in %ds (attempt %d of %d)", int(delay/time.Second), attempt, autoRetryMax))
+		time.AfterFunc(delay, func() {
+			fyne.Do(func() {
+				// The user may have stopped, paused or changed the queue meanwhile.
+				// Whatever card now sits at queueIndex (the user may have dragged
+				// it elsewhere) simply runs next, so the queue never stalls.
+				if !queueRunning || queueStopRequested || queueTaskActive || queueAwaitingConfirm {
+					return
+				}
+				startNextQueueTask()
+			})
+		})
+		return true
+	}
+
 	// queueTaskDone is assigned once and must NEVER be set back to nil: it is
 	// the only thing that moves the queue forward when a task process exits.
 	// Clearing it after a queue finished or was stopped made every later
@@ -2490,6 +2634,9 @@ func Run() {
 			// The worker has exited. Keep a cancelled/failed active item for retry;
 			// only omit it if it completed successfully before cancellation won.
 			finishQueueStop(status)
+			return
+		}
+		if status != "finished" && scheduleAutoRetry() {
 			return
 		}
 		if queueIndex >= 0 && queueIndex < len(queueItems) {
@@ -2552,6 +2699,11 @@ func Run() {
 		if !queueRunning || queuePaused || queueTaskActive || queueAwaitingConfirm {
 			refreshQueue()
 			return
+		}
+		// Completed / skipped cards can sit in the middle of the list (after a
+		// failed task was continued past or retried); never run them again.
+		for queueIndex < len(queueItems) && (queueItems[queueIndex].status == "completed" || queueItems[queueIndex].status == "skipped") {
+			queueIndex++
 		}
 		if queueIndex >= len(queueItems) {
 			queueRunning = false
@@ -2673,6 +2825,121 @@ func Run() {
 		refreshQueue()
 		statusLabel.SetText(title + " added to queue")
 	})
+	// Paste Links: paste many Telegram links at once and add one Download task
+	// per link, using the current form settings. Duplicates are dropped.
+	pasteLinksBtn = widget.NewButtonWithIcon("Paste Links", theme.ContentPasteIcon(), func() {
+		if commandSelect.Selected != "Download (dl)" {
+			return
+		}
+		input := widget.NewMultiLineEntry()
+		input.SetPlaceHolder("Paste Telegram links here — one per line, or separated by spaces / commas.\nExample: https://t.me/channel/123")
+		input.Wrapping = fyne.TextWrapOff
+		input.SetMinRowsVisible(10)
+		summary := widget.NewLabel("No links yet.")
+		summary.Wrapping = fyne.TextWrapWord
+
+		queuedKeys := func() map[string]bool {
+			keys := make(map[string]bool, len(queueItems))
+			for _, item := range queueItems {
+				if k := telegramLinkKeyOf(queueArgValue(item.args, "-u")); k != "" {
+					keys[k] = true
+				}
+				if k := telegramLinkKeyOf(item.target); k != "" {
+					keys[k] = true
+				}
+			}
+			return keys
+		}
+
+		var pasteDialog dialog.Dialog
+		addBtn := widget.NewButtonWithIcon("Add to Queue", theme.ContentAddIcon(), nil)
+		addBtn.Importance = widget.HighImportance
+		addBtn.Disable()
+		cancelBtn := widget.NewButton("Cancel", func() {
+			if pasteDialog != nil {
+				pasteDialog.Hide()
+			}
+		})
+
+		update := func(text string) pastedLinks {
+			res := parsePastedLinks(text, queuedKeys())
+			if len(res.Links) == 0 && res.Duplicates == 0 && res.InQueue == 0 && res.Ignored == 0 {
+				summary.SetText("No links yet.")
+			} else {
+				parts := []string{fmt.Sprintf("%d new link(s)", len(res.Links))}
+				if res.Duplicates > 0 {
+					parts = append(parts, fmt.Sprintf("%d repeated in the paste", res.Duplicates))
+				}
+				if res.InQueue > 0 {
+					parts = append(parts, fmt.Sprintf("%d already in the queue", res.InQueue))
+				}
+				if res.Ignored > 0 {
+					parts = append(parts, fmt.Sprintf("%d ignored (not a Telegram post link)", res.Ignored))
+				}
+				summary.SetText(strings.Join(parts, " · "))
+			}
+			if len(res.Links) > 0 {
+				addBtn.SetText(fmt.Sprintf("Add %d to Queue", len(res.Links)))
+				addBtn.Enable()
+			} else {
+				addBtn.SetText("Add to Queue")
+				addBtn.Disable()
+			}
+			return res
+		}
+		input.OnChanged = func(text string) { update(text) }
+
+		addBtn.OnTapped = func() {
+			res := update(input.Text)
+			if len(res.Links) == 0 {
+				return
+			}
+			// Build every task first with the real form validation, so either
+			// all links are added or none (and the entry is left untouched).
+			originalURL := primaryEntry.Text
+			var tasks []queuedTask
+			var buildErr error
+			for _, link := range res.Links {
+				primaryEntry.Text = link
+				args, title, err := buildSelectedCommandArgs()
+				if err != nil {
+					buildErr = err
+					break
+				}
+				tasks = append(tasks, queuedTask{
+					title:  title,
+					args:   append([]string(nil), args...),
+					target: link,
+					form:   captureProfile(),
+				})
+			}
+			primaryEntry.Text = originalURL
+			if buildErr != nil {
+				dialog.ShowError(buildErr, w)
+				return
+			}
+			for _, task := range tasks {
+				task.id = newQueueTaskID()
+				queueItems = append(queueItems, task)
+			}
+			queueHasAfter = true
+			refreshQueue()
+			statusLabel.SetText(fmt.Sprintf("%d link(s) added to queue", len(tasks)))
+			if pasteDialog != nil {
+				pasteDialog.Hide()
+			}
+		}
+
+		content := container.NewBorder(nil,
+			container.NewVBox(summary, container.NewGridWithColumns(2, cancelBtn, addBtn)),
+			nil, nil, input)
+		pasteDialog = dialog.NewCustomWithoutButtons("Paste Links", content, w)
+		pasteDialog.Resize(fyne.NewSize(560, 440))
+		pasteDialog.Show()
+		w.Canvas().Focus(input)
+	})
+	pasteLinksBtn.Importance = widget.LowImportance
+	pasteLinksBtn.Hide()
 	previewBtn = widget.NewButtonWithIcon("Fetch / Preview", theme.SearchIcon(), nil)
 	previewBtn.Importance = widget.LowImportance
 	previewBtn.Hide()
@@ -2715,6 +2982,9 @@ func Run() {
 		queueIndex = 0
 		for queueIndex < len(queueItems) && (queueItems[queueIndex].status == "completed" || queueItems[queueIndex].status == "skipped") {
 			queueIndex++
+		}
+		for i := range queueItems {
+			queueItems[i].retries = 0
 		}
 		queueRunning = true
 		queuePaused = false
@@ -2925,10 +3195,46 @@ func Run() {
 	})
 	importQueueBtn.Importance = widget.LowImportance
 
+	// Clear Completed removes finished (completed / skipped) cards only. It is
+	// safe while the queue runs: the active task keeps its place and queueIndex
+	// is shifted by the number of removed cards that sat in front of it.
+	queueClearDoneBtn = widget.NewButton("Clear Completed", func() {
+		if queueStopRequested {
+			return
+		}
+		kept := make([]queuedTask, 0, len(queueItems))
+		removed, removedBefore := 0, 0
+		for i, item := range queueItems {
+			if item.status == "completed" || item.status == "skipped" {
+				removed++
+				if i < queueIndex {
+					removedBefore++
+				}
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if removed == 0 {
+			return
+		}
+		queueItems = kept
+		if queueRunning {
+			queueIndex -= removedBefore
+		} else {
+			queueIndex = 0
+			queueHasAfter = queueHasNonInfoTasks()
+		}
+		refreshQueue()
+		queueStatusLabel.SetText(fmt.Sprintf("Cleared %d completed task(s)", removed))
+	})
+	queueClearDoneBtn.Importance = widget.LowImportance
+	queueClearDoneBtn.Disable()
+
 	queueHeader := container.NewHBox(
 		widget.NewLabelWithStyle("Task Queue", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		importQueueBtn,
 		exportQueueBtn,
+		queueClearDoneBtn,
 		layout.NewSpacer(),
 		queueStatusLabel,
 	)
@@ -3557,7 +3863,31 @@ func Run() {
 		}()
 	}
 
+	// Manage Accounts is defined on its own (not inside the Settings dialog) so
+	// startup can open it directly when no Telegram account is logged in.
+	openManageAccountsDialog = func() {
+		showAccountsDialog(
+			w,
+			func() []string { // proxy flags for the QR login
+				if p := strings.TrimSpace(proxyEntry.Text); p != "" {
+					return []string{"--proxy", p}
+				}
+				if noProxyCheck.Checked {
+					return []string{"--no-proxy"}
+				}
+				return nil
+			},
+			func() { refreshAccountStatus(false) }, // account changed -> re-check whoami
+		)
+	}
+
 	openSettingsAndAccountsDialog = func() {
+		// ---- Queue: automatic retry ----
+		retrySel := widget.NewSelect(autoRetryLabels, func(v string) {
+			autoRetryMax = autoRetryFromLabel(v) // saved with the rest of the config
+		})
+		retrySel.SetSelected(autoRetryLabel(autoRetryMax))
+
 		// ---- Appearance ----
 		themeSel := widget.NewSelect([]string{"Dark", "Light"}, func(v string) {
 			applyTheme(v == "Dark") // saved with the rest of the config
@@ -3566,24 +3896,6 @@ func Run() {
 			themeSel.SetSelected("Dark")
 		} else {
 			themeSel.SetSelected("Light")
-		}
-
-		// Keep the account-management destination reusable so startup can
-		// open Settings first and then take the user directly to Manage Accounts.
-		openManageAccountsDialog = func() {
-			showAccountsDialog(
-				w,
-				func() []string { // proxy flags for the QR login
-					if p := strings.TrimSpace(proxyEntry.Text); p != "" {
-						return []string{"--proxy", p}
-					}
-					if noProxyCheck.Checked {
-						return []string{"--no-proxy"}
-					}
-					return nil
-				},
-				func() { refreshAccountStatus(false) }, // account changed -> re-check whoami
-			)
 		}
 
 		accountsBtn := widget.NewButtonWithIcon(
@@ -3696,6 +4008,9 @@ func Run() {
 			bold("Appearance"),
 			container.NewGridWithColumns(2, widget.NewLabel("Theme"), themeSel),
 			widget.NewSeparator(),
+			bold("Queue"),
+			container.NewGridWithColumns(2, widget.NewLabel("Auto-retry failed tasks"), retrySel),
+			widget.NewSeparator(),
 			bold("Authentication & Accounts"),
 			container.NewGridWithColumns(2, accountsBtn, whoamiBtn),
 			widget.NewSeparator(),
@@ -3762,7 +4077,7 @@ func Run() {
 	)
 
 	addQueueBtn.Importance = widget.HighImportance
-	mainActionArea = container.NewHBox(layout.NewSpacer(), previewBtn, addQueueBtn, fetchInfoBtn)
+	mainActionArea = container.NewHBox(layout.NewSpacer(), previewBtn, pasteLinksBtn, addQueueBtn, fetchInfoBtn)
 
 	builderContent := newCompactVBox(
 		4,
@@ -3773,7 +4088,8 @@ func Run() {
 	// Reserve a dedicated right-side gutter inside the scroll content. Fyne's
 	// vertical scrollbar can overlay its viewport, so this keeps Browse and
 	// Add to Queue clear of the scrollbar at every window size.
-	builderScroll := container.NewVScroll(container.New(&rightInsetLayout{width: 18}, builderContent))
+	// builderScroll := container.NewVScroll(container.New(&rightInsetLayout{width: 18}, builderContent))
+	builderScroll := container.NewVScroll(builderContent)
 
 	// Keep the primary action visible even when the form is taller than the
 	// available viewport. Only the form scrolls; Add to Queue stays in a fixed
@@ -3906,9 +4222,8 @@ func Run() {
 			} else if !loggedIn {
 				statusLabel.SetText("No Telegram account. Settings > Manage Accounts > Add Account")
 				setActionState(getActionLabel(commandSelect.Selected, false), false)
-				openSettingsAndAccountsDialog()
-				// Show the Manage Accounts dialog on top of Settings so users
-				// land directly at Settings > Manage Accounts when no account is active.
+				// No account: go straight to Manage Accounts (Add Account) instead of
+				// stacking it on top of the Settings dialog, which hid it.
 				if openManageAccountsDialog != nil {
 					openManageAccountsDialog()
 				}
