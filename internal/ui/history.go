@@ -12,6 +12,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"tg-dlp_GUI/internal/persist"
+	"tg-dlp_GUI/internal/platform"
 )
 
 // historyOutputDir records the absolute destination used by download/export tasks.
@@ -20,7 +21,7 @@ func historyOutputDir(command string, args []string) string {
 	defaultDir := ""
 	switch command {
 	case "Download (dl)":
-		defaultDir = "downloads"
+		defaultDir = platform.DefaultDownloadDir()
 	case "Export (export)":
 		defaultDir = "exports"
 	default:

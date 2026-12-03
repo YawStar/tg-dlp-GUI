@@ -2,7 +2,7 @@
   <img src="assets/app-icon.png" alt="tg-dlp GUI Icon" width="128" height="128" />
   <h1>tg-dlp GUI</h1>
   <p><strong>tg-dlp</strong> အတွက် <strong>Go</strong> နှင့် <strong>Fyne</strong> ဖြင့် ရေးသားထားသော Windows၊ macOS၊ Linux သုံးမျိုးလုံးတွင် အသုံးပြုနိုင်သည့် ဂရပ်ဖစ် (GUI) အပလီကေးရှင်း။</p>
-  <p>CLI flag များကို အလွတ်မမှတ်ဘဲ Telegram မီဒီယာများကို download၊ upload၊ export၊ backup၊ restore လုပ်နိုင်ပြီး account နှင့် session များကို စီမံကာ task တိုင်းကို window တစ်ခုတည်းမှ ကြည့်ရှုနိုင်ပါသည်။</p>
+  <p><strong>tg-dlp</strong> CLI flag များကို အလွတ်မမှတ်ဘဲ Telegram မီဒီယာများကို download၊ upload၊ export၊ backup၊ restore လုပ်နိုင်ပြီး account နှင့် session များကို စီမံကာ task တိုင်းကို window တစ်ခုတည်းမှ ကြည့်ရှုနိုင်ပါသည်။</p>
 
   [![Build](https://github.com/YawStar/tg-dlp-gui/actions/workflows/build.yml/badge.svg)](https://github.com/YawStar/tg-dlp-gui/actions/workflows/build.yml)
   [![Go Version](https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=flat-square&logo=go)](https://go.dev/)
@@ -32,14 +32,17 @@
 ### Main Window
 <p align="center"><img src="assets/screenshots/Main_Window.png" alt="Main Window" width="720"></p>
 
-### Download ပြင်ဆင်ခြင်းနှင့် လုပ်ဆောင်ခြင်း
-<p align="center">
-  <img src="assets/screenshots/Prepaire_Download.png" alt="Prepare Download" width="49%">
-  <img src="assets/screenshots/Download.png" alt="Download Progress" width="49%">
-</p>
-
 ### Info ထုတ်ယူခြင်း
 <p align="center"><img src="assets/screenshots/Fetch_Info.png" alt="Fetch Info" width="720"></p>
+
+### Download ပြင်ဆင်ခြင်းနှင့် လုပ်ဆောင်ခြင်း
+<p align="center">
+  <img src="assets/screenshots/Prepering_Download.png" alt="Prepare Download" width="49%">
+  <img src="assets/screenshots/Downloading.png" alt="Download Progress" width="49%">
+</p>
+
+### လုပ်ငန်းပြီးဆုံးလျှင်
+<p align="center"><img src="assets/screenshots/After_Task.png" alt="Fetch Info" width="720"></p>
 
 ### Account စီမံခြင်းနှင့် Settings
 <p align="center">
@@ -47,7 +50,7 @@
   <img src="assets/screenshots/Settings.png" alt="Settings" width="49%">
 </p>
 
-### About
+### App အကြောင်း
 <p align="center"><img src="assets/screenshots/About.png" alt="About tg-dlp GUI" width="480"></p>
 
 ---
@@ -71,7 +74,7 @@
 
 ## လိုအပ်ချက်များ
 
-- **tg-dlp** (command line tool)။ GUI သည် အောက်ပါအစီအစဉ်အတိုင်း ရှာပါသည်။
+- [tg-dlp](https://github.com/YawStar/tg-dlp) (command line tool)။ GUI သည် အောက်ပါအစီအစဉ်အတိုင်း ရှာပါသည်။
   1. စနစ်၏ `PATH`
   2. GUI exe ရှိသည့် folder
   3. လက်ရှိ working directory
@@ -84,26 +87,24 @@
 
 ## Download လုပ်ရန်
 
-ထောက်ပံ့ထားသော platform အားလုံးအတွက် အဆင်သင့်တည်ဆောက်ထားသော binary များကို [**Releases**](https://github.com/YawStar/tg-dlp-gui/releases/latest) စာမျက်နှာမှ တိုက်ရိုက် ဒေါင်းလုဒ်ဆွဲနိုင်ပါသည်။ Source မှ build လုပ်ရန် မလိုအပ်ပါ။
+Platform အားလုံးအတွက် build များကို push လုပ်တိုင်း GitHub Actions က ဖန်တီးပေးပါသည်။ [**Actions** tab](https://github.com/YawStar/tg-dlp-gui/actions/workflows/build.yml) ကိုဖွင့်ပြီး နောက်ဆုံး အောင်မြင်သော run ကိုရွေးကာ သင့်စနစ်နှင့်ကိုက်သည့် artifact ကို download လုပ်ပါ။
 
-နောက်ဆုံး release သို့သွားပြီး သင့်စနစ်နှင့် ကိုက်ညီသော ဖိုင်ကို ဒေါင်းလုဒ်ဆွဲပါ။
+| Platform | Artifact | ပါဝင်သည်များ |
+|---|---|---|
+| Windows 64-bit | `windows-amd64` | `tg-dlp-gui-windows-amd64.exe` |
+| Windows 32-bit | `windows-386` | `tg-dlp-gui-windows-386.exe` |
+| Linux 64-bit | `linux-amd64` | binary၊ `app-icon.png`၊ `tg-dlp-gui.desktop` |
+| Linux 32-bit | `linux-386` | binary၊ `app-icon.png`၊ `tg-dlp-gui.desktop` |
+| macOS Intel | `darwin-amd64` | `tg-dlp-gui-macos-amd64.zip` (`.app`) |
+| macOS Apple Silicon | `darwin-arm64` | `tg-dlp-gui-macos-arm64.zip` (`.app`) |
 
-| Platform | Release ဖိုင် / Format | အသေးစိတ် |
-| :--- | :--- | :--- |
-| **Windows (64-bit)** | `tg-dlp-GUI_v1.0.1_9_Windows_x64_Setup.exe`<br>`tg-dlp-GUI_v1.0.1_9_Windows_x64_Portable.zip` | Installer သို့မဟုတ် Portable ဗားရှင်း။ |
-| **Windows (32-bit)** | `tg-dlp-GUI_v1.0.1_9_Windows_x32_Setup.exe`<br>`tg-dlp-GUI_v1.0.1_9_Windows_x32_Portable.zip` | Installer သို့မဟုတ် Portable ဗားရှင်း။ |
-| **Linux (64-bit)** | `tg-dlp-gui_v1.0.1_9_amd64.deb`<br>`tg-dlp-GUI_v1.0.1_9_Linux_amd64_AppImage`<br>`tg-dlp-GUI_v1.0.1_9_Linux_amd64_Portable.zip` | Debian/Ubuntu အတွက် `.deb`၊ စကြဝဠာ Linux အတွက် `.AppImage` သို့မဟုတ် Portable zip ကို ရွေးပါ။ |
-| **Linux (32-bit)** | `tg-dlp-gui_v1.0.1_9_i386.deb`<br>`tg-dlp-GUI_v1.0.1_9_Linux_i386_AppImage`<br>`tg-dlp-GUI_v1.0.1_9_Linux_i386_Portable.zip` | 32-bit Linux စနစ်ဟောင်းများအတွက်။ |
-| **macOS (Intel)** | `tg-dlp-GUI_v1.0.1_9_macOS_Intel.dmg`<br>`tg-dlp-GUI_v1.0.1_9_macOS_Intel_Portable.zip` | DMG installer သို့မဟုတ် Portable zip။ |
-| **macOS (Apple Silicon)** | `tg-dlp-GUI_v1.0.1_9_macOS_Apple_Silicon.dmg`<br>`tg-dlp-GUI_v1.0.1_9_macOS_Apple_Silicon_Portable.zip` | M1/M2/M3 chip များအတွက်။ DMG သို့မဟုတ် Portable zip။ |
-
-> **မှတ်ချက်:** Build များကို code-sign မလုပ်ထားပါ။ Windows SmartScreen က ပထမဆုံးအကြိမ် သတိပေးနိုင်ပါသည် (**More info → Run anyway** ကိုရွေးပါ)။ macOS တွင် app ပေါ်ကို right-click နှိပ်ပြီး **Open** ကိုရွေးရန် လိုနိုင်သည်၊ သို့မဟုတ် `xattr -dr com.apple.quarantine tg-dlp-gui.app` ကို run ပါ။
+> Artifact များကို ၁၄ ရက်သာ သိမ်းထားပါသည်။
+>
+> Build များကို code-sign မလုပ်ထားပါ။ Windows SmartScreen က ပထမဆုံးအကြိမ် သတိပေးနိုင်ပါသည် (**More info → Run anyway** ကိုရွေးပါ)။ macOS တွင် app ပေါ်ကို right-click နှိပ်ပြီး **Open** ကိုရွေးရန် လိုနိုင်သည်၊ သို့မဟုတ် `xattr -dr com.apple.quarantine tg-dlp-gui.app` ကို run ပါ။
 
 ---
 
 ## Source မှ Build လုပ်ရန်
-
-အကယ်၍ သင်ကိုယ်တိုင် application ကို build လုပ်လိုပါက အောက်ပါအဆင့်များကို လိုက်နာပါ။
 
 ### ကြိုတင်လိုအပ်ချက်များ
 
@@ -202,33 +203,6 @@ tg-dlp-gui/
 
 ---
 
-## လုံခြုံရေး (Security)
-
-- Session-password cache ကို OS ၏ credential vault တွင် သိမ်းဆည်းထားပြီး Base64 ဖိုင်အဖြစ် မသိမ်းပါ။
-- GUI QR-login လုပ်ငန်းစဉ်တွင် အသုံးပြုသော ယာယီ password ကို memory ထဲတွင်သာ ပို့ဆောင်ပြီး၊ GUI က ၎င်းကို `.newpass` ဖိုင်အဖြစ် မရေးတော့ပါ။
-- ရှိပြီးသား Base64 `.cache` ဖိုင်များကို ပထမဆုံးအသုံးပြုချိန်တွင် OS vault သို့ ပြောင်းရွှေ့ပါသည်။ Vault မရရှိနိုင်ပါက cache ဖိုင်ဟောင်းကို ဖျက်ပြီး application က session password ကို ပြန်တောင်းပါသည်။
-- `username:password@` ပါသော Proxy URL များကို OS vault တွင် သိမ်းဆည်းပါသည်။ `config.json` တွင် အသုံးပြုသူအချက်အလက်မပါသော proxy လိပ်စာကိုသာ သိမ်းပါသည်။
-- Custom arguments၊ history targets၊ command lines နှင့် task-log လိုင်းအသစ်များကို disk သို့ မရေးမီ password/token ပုံစံများအတွက် ဖုံးကွယ် (redact) လုပ်ပါသည်။
-- Unix-like စနစ်များတွင် application data နှင့် log directory များကို ပိုင်ရှင်သာ အသုံးပြုနိုင်သော ခွင့်ပြုချက်များဖြင့် ဖန်တီးပါသည်။ Windows တွင် လက်ရှိအသုံးပြုသူ၏ AppData ACL ကို အားထားပါသည်။
-- Windows တွင် keyring backend က Credential Manager ကို သုံးပြီး၊ macOS တွင် Keychain ကို သုံးကာ၊ Linux တွင် အလုပ်လုပ်သော Secret Service provider (အများအားဖြင့် GNOME Keyring) လိုအပ်ပါသည်။ OS vault မရရှိနိုင်ပါက secret များကို plaintext ဖိုင်များအဖြစ် မရေးဘဲ password မှတ်သားခြင်းကို ပိတ်ထားပါသည်။
-
-### သီးခြားစစ်ဆေးရန် လုံခြုံရေး ကန့်သတ်ချက်များ
-
-- `internal/tgauth/qrlogin.go` သည် CLI-compatible `config.enc` ကို ပုံသေ password `tg-dlp` ဖြင့် ဆက်လက် decrypt လုပ်ပါသည်။ ၎င်းသည် compatibility/obfuscation ဖြစ်ပြီး Telegram API hash အတွက် ခိုင်မာသော ကာကွယ်မှု မဟုတ်ပါ။ ၎င်းကို အစားထိုးရန် companion `tg-dlp` CLI တွင် ပေါင်းစပ်ထားသော format ပြောင်းလဲမှု လိုအပ်ပါသည်။ ဤ GUI-only patch က ထို format ကို တမင်တကာ မချိုးဖျက်ပါ။
-- ရှိပြီးသား session-password အနည်းဆုံး အရှည်မှာ ၄ လုံး ဖြစ်ပြီး ရှိပြီးသား session များကို မပျက်စီးစေရန် ဖြစ်ပါသည်။ အနာဂတ်တွင် ပေါင်းစပ်ထားသော ပြောင်းလဲမှုတစ်ခုက အသစ်ဖန်တီးသော password များအတွက် အနည်းဆုံးအရှည်ကို တိုးသင့်ပါသည်။
-- ရှိပြီးသား task-log ဖိုင်များကို အစုလိုက်အပြုံလိုက် ပြန်မရေးပါ။ log လိုင်းအသစ်များကို redact လုပ်ပြီး၊ history/config မှတ်တမ်းများကို load/save တွင် သန့်စင်ပေးပါသည်။ သို့သော် credentials များ ပါဝင်နိုင်သော log ဖိုင်ဟောင်းများကို ပြန်လည်စစ်ဆေးခြင်း သို့မဟုတ် ဖျက်ခြင်း ပြုလုပ်သင့်ပါသည်။
-- OS credential vault များက secret များကို rest တွင် ကာကွယ်ပေးသော်လည်း တူညီသော logged-in အသုံးပြုသူအဖြစ် လုပ်ဆောင်နေသော malware သို့မဟုတ် အခြား process များမှ ကာကွယ်ပေးခြင်း မရှိပါ။
-
----
-
-## Task တန်းစီခြင်း (Task Queue)
-
-Main window သည် အစဉ်လိုက် task တန်းစီခြင်းကို ထောက်ပံ့ပါသည်။ Command တစ်ခုကို ပုံမှန်အတိုင်း ပြင်ဆင်ပြီး ၎င်း၏ argument များကို သိမ်းဆည်းရန် **Add to Queue** ကို ရွေးပါ၊ ထို့နောက် Download / Upload / Export / အခြားထောက်ပံ့သော task များကို ထပ်ထည့်ပါ။ ၎င်းတို့ကို တစ်ခုချင်းစီ အလုပ်လုပ်ရန် **Start Queue** ကို ရွေးပါ။ **Pause Queue** သည် လက်ရှိ task ပြီးဆုံးပြီးနောက် ခေတ္တရပ်ပါသည်။ **Resume Queue** က ဆက်လုပ်ပါသည်။ ရွေးထားသော စောင့်ဆိုင်းနေသည့် task ကို ဖယ်ရှားနိုင်သည် သို့မဟုတ် တန်းစီခြင်းတစ်ခုလုံးကို ရှင်းနိုင်ပါသည်။
-
-Task တစ်ခု မအောင်မြင်ပါက သို့မဟုတ် ဖျက်သိမ်းခံရပါက တန်းစီခြင်းက **Continue Queue** သို့မဟုတ် **Stop Queue** လုပ်မည်ကို မေးပါသည်။ ဆက်လုပ်ခြင်းက ကျန်ရှိသော task များကို လုပ်ဆောင်ပေးသော်လည်း တန်းစီခြင်းတွင် မအောင်မြင်မှုရှိခဲ့သောကြောင့် သတ်မှတ်ထားသော After Action ကို ကျော်သွားပါသည်။ ရပ်ခြင်းက မကြိုးစားရသေးသော task များကို နောက်ပိုင်းတွင် စတင်နိုင်ရန် သိမ်းထားပါသည်။ တန်းစီခြင်းရှိ task အားလုံး အောင်မြင်မှသာ After Action သည် တစ်ကြိမ်သာ အလုပ်လုပ်ပါသည်။ Delete နှင့် Purge တို့သည် တစ်ခုချင်း ပျက်စီးစေသော လုပ်ဆောင်ချက် အတည်ပြုချက် လိုအပ်သောကြောင့် တန်းစီခြင်းမှ ဖယ်ထုတ်ထားပါသည်။ လက်ရှိတွင် တန်းစီခြင်းကို လက်ရှိ app session အတွက် memory တွင်သာ သိမ်းထားပြီး app ပိတ်ပြီးနောက် ဆက်လက်မတည်ရှိပါ။
-
----
-
 ## Development
 
 ```bash
@@ -272,3 +246,29 @@ go test ./...
 Made with 💚 by YawHackka
 
 </div>
+
+
+## Security: Password & Sensitive Data Storage
+
+- Session-password cache is stored in the operating system credential vault, not in a Base64 file.
+- The temporary password used by the GUI QR-login flow is passed in memory; the GUI no longer writes it to a `.newpass` file.
+- Existing Base64 `.cache` files are migrated to the OS vault on first use. If the vault is unavailable, the old cache file is removed and the application asks for the session password again.
+- Proxy URLs containing `username:password@` are stored in the OS vault. `config.json` stores only the proxy address without user information.
+- Custom arguments, history targets, command lines, and new task-log lines are redacted for common password/token patterns before they are written to disk.
+- Application data and log directories are created with owner-only permissions on Unix-like systems. Windows relies on the current user's AppData ACL.
+- On Windows, the keyring backend uses Credential Manager; on macOS it uses Keychain; on Linux it requires a working Secret Service provider (commonly GNOME Keyring). If no OS vault is available, secrets are not written to plaintext files and password remembering is disabled.
+
+
+
+### Security limitations to review separately
+
+- `internal/tgauth/qrlogin.go` still decrypts the CLI-compatible `config.enc` using the fixed password `tg-dlp`. This is compatibility/obfuscation, not strong protection for the Telegram API hash. Replacing it requires a coordinated format change in the companion `tg-dlp` CLI; this GUI-only patch intentionally does not break that format.
+- The existing minimum session-password length remains 4 characters to avoid invalidating existing sessions. A future coordinated change should raise the minimum for newly created passwords.
+- Existing task-log files are not rewritten in bulk. New log lines are redacted, and history/config records are sanitized on load/save, but old log files should be reviewed or deleted if they may contain credentials.
+- OS credential vaults protect secrets at rest, but they do not protect against malware or other processes already running as the same logged-in user.
+
+## Task Queue
+
+The main window supports a sequential task queue. Configure a command as usual and choose **Add to Queue** to save its arguments, then add more Download / Upload / Export / other supported tasks. Choose **Start Queue** to execute them one at a time. **Pause Queue** pauses after the current task finishes; **Resume Queue** continues. A selected pending task can be removed, or the queue can be cleared.
+
+When a task fails or is cancelled, the queue asks whether to **Continue Queue** or **Stop Queue**. Continuing processes the remaining tasks, but because the queue had a failure, the configured After Action is skipped. Stopping keeps tasks that have not yet been attempted so they can be started later. After Action runs once only when every task in the queue succeeds. Delete and Purge are excluded from queueing because they require individual destructive-action confirmation. The queue is currently kept in memory for the current app session; it is not persisted after the app closes.

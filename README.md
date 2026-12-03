@@ -2,7 +2,7 @@
   <img src="assets/app-icon.png" alt="tg-dlp GUI Icon" width="128" height="128" />
   <h1>tg-dlp GUI</h1>
   <p>A cross-platform graphical user interface (GUI) wrapper for <strong>tg-dlp</strong>, built with <strong>Go</strong> and <strong>Fyne</strong>.</p>
-  <p>Download, upload, export, backup and restore Telegram media, manage accounts and sessions, and follow every task from one window, without memorizing CLI flags.</p>
+  <p>Download, upload, export, backup and restore Telegram media, manage accounts and sessions, and follow every task from one window, without memorizing <strong>tg-dlp</strong> CLI flags.</p>
 
   [![Build](https://github.com/YawStar/tg-dlp-gui/actions/workflows/build.yml/badge.svg)](https://github.com/YawStar/tg-dlp-gui/actions/workflows/build.yml)
   [![Go Version](https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=flat-square&logo=go)](https://go.dev/)
@@ -32,14 +32,17 @@
 ### Main Window
 <p align="center"><img src="assets/screenshots/Main_Window.png" alt="Main Window" width="720"></p>
 
-### Preparing & Running Downloads
-<p align="center">
-  <img src="assets/screenshots/Prepaire_Download.png" alt="Prepare Download" width="49%">
-  <img src="assets/screenshots/Download.png" alt="Download Progress" width="49%">
-</p>
-
 ### Fetch Info
 <p align="center"><img src="assets/screenshots/Fetch_Info.png" alt="Fetch Info" width="720"></p>
+
+### Preparing & Running Downloads
+<p align="center">
+  <img src="assets/screenshots/Prepering_Download.png" alt="Prepare Download" width="49%">
+  <img src="assets/screenshots/Downloading.png" alt="Download Progress" width="49%">
+</p>
+
+### After Task
+<p align="center"><img src="assets/screenshots/After_Task.png" alt="Fetch Info" width="720"></p>
 
 ### Account Management & Settings
 <p align="center">
@@ -72,7 +75,7 @@
 
 ## Requirements
 
-- **tg-dlp** (the command line tool). The GUI looks for it in this order:
+- [tg-dlp](https://github.com/YawStar/tg-dlp) (the command line tool). The GUI looks for it in this order:
   1. your system `PATH`
   2. the folder of the GUI executable
   3. the current working directory
@@ -85,26 +88,24 @@
 
 ## Download
 
-You can download pre-built binaries for all supported platforms directly from the [**Releases**](https://github.com/YawStar/tg-dlp-gui/releases/latest) page. No need to build from source.
+Builds for every platform are created by GitHub Actions on each push. Open the [**Actions** tab](https://github.com/YawStar/tg-dlp-gui/actions/workflows/build.yml), choose the latest successful run and download the matching artifact:
 
-Simply go to the latest release and download the file that matches your operating system and architecture:
+| Platform | Artifact | Contains |
+|---|---|---|
+| Windows 64-bit | `windows-amd64` | `tg-dlp-gui-windows-amd64.exe` |
+| Windows 32-bit | `windows-386` | `tg-dlp-gui-windows-386.exe` |
+| Linux 64-bit | `linux-amd64` | binary, `app-icon.png`, `tg-dlp-gui.desktop` |
+| Linux 32-bit | `linux-386` | binary, `app-icon.png`, `tg-dlp-gui.desktop` |
+| macOS Intel | `darwin-amd64` | `tg-dlp-gui-macos-amd64.zip` (`.app`) |
+| macOS Apple Silicon | `darwin-arm64` | `tg-dlp-gui-macos-arm64.zip` (`.app`) |
 
-| Platform | Release File / Format | Details |
-| :--- | :--- | :--- |
-| **Windows (64-bit)** | `tg-dlp-GUI_v1.0.1_9_Windows_x64_Setup.exe`<br>`tg-dlp-GUI_v1.0.1_9_Windows_x64_Portable.zip` | Installer or Portable version. |
-| **Windows (32-bit)** | `tg-dlp-GUI_v1.0.1_9_Windows_x32_Setup.exe`<br>`tg-dlp-GUI_v1.0.1_9_Windows_x32_Portable.zip` | Installer or Portable version. |
-| **Linux (64-bit)** | `tg-dlp-gui_v1.0.1_9_amd64.deb`<br>`tg-dlp-GUI_v1.0.1_9_Linux_amd64_AppImage`<br>`tg-dlp-GUI_v1.0.1_9_Linux_amd64_Portable.zip` | Choose `.deb` for Debian/Ubuntu, `.AppImage` for universal Linux, or Portable zip. |
-| **Linux (32-bit)** | `tg-dlp-gui_v1.0.1_9_i386.deb`<br>`tg-dlp-GUI_v1.0.1_9_Linux_i386_AppImage`<br>`tg-dlp-GUI_v1.0.1_9_Linux_i386_Portable.zip` | For older 32-bit Linux systems. |
-| **macOS (Intel)** | `tg-dlp-GUI_v1.0.1_9_macOS_Intel.dmg`<br>`tg-dlp-GUI_v1.0.1_9_macOS_Intel_Portable.zip` | DMG installer or Portable zip. |
-| **macOS (Apple Silicon)** | `tg-dlp-GUI_v1.0.1_9_macOS_Apple_Silicon.dmg`<br>`tg-dlp-GUI_v1.0.1_9_macOS_Apple_Silicon_Portable.zip` | For M1/M2/M3 chips. DMG or Portable zip. |
-
-> **Note:** The builds are not code-signed. Windows SmartScreen may warn you the first time (choose **More info → Run anyway**). On macOS you may need to right-click the app and choose **Open**, or run `xattr -dr com.apple.quarantine tg-dlp-gui.app`.
+> Artifacts are kept for 14 days.
+>
+> The builds are not code-signed. Windows SmartScreen may warn you the first time (choose **More info → Run anyway**). On macOS you may need to right-click the app and choose **Open**, or run `xattr -dr com.apple.quarantine tg-dlp-gui.app`.
 
 ---
 
 ## Build from Source
-
-If you prefer to build the application yourself, follow the steps below.
 
 ### Prerequisites
 
